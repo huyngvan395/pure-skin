@@ -16,7 +16,9 @@ import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { ProductImage } from '../components/common/ProductImage';
 import { useApp } from '../store/AppContext';
-import { HeatmapModal } from './HeatmapModal';
+import { resolveImageSource } from '../utils/imageSource';
+
+const DEFAULT_FACE_IMAGE = require('../assets/images/result_face.png');
 
 export const ScanResultModal: React.FC = () => {
   const {
@@ -24,12 +26,12 @@ export const ScanResultModal: React.FC = () => {
     routines,
     applyRecommendedRoutines,
     setCurrentScreen,
+    openHeatmap,
     setActiveTab,
     sendChatMessage,
     user,
   } = useApp();
 
-  const [showHeatmap, setShowHeatmap] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [selectedRoutinePreview, setSelectedRoutinePreview] = useState<
     'morning' | 'night' | 'weekly'
@@ -40,14 +42,30 @@ export const ScanResultModal: React.FC = () => {
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  const getStatusPillColors = (score: number) => {
-    if (score < 72) {
-      return { bg: '#FEE2E2', text: '#DC2626' };
+  const getMetricStatusBadge = (score: number, isInverse?: boolean) => {
+    const effectiveScore = isInverse ? 100 - score : score;
+    if (effectiveScore >= 75) {
+      return {
+        label: isInverse ? 'Thấp · Tốt' : 'Tốt',
+        bg: colors.softMint,
+        text: colors.teal,
+        border: colors.mintBorderStrong,
+      };
     }
-    if (score < 82) {
-      return { bg: '#FEF3C7', text: '#B45309' };
+    if (effectiveScore >= 55) {
+      return {
+        label: isInverse ? 'Trung bình' : 'Khá · Trung bình',
+        bg: colors.status.warningBg,
+        text: colors.status.warningDark,
+        border: colors.status.warningBorder,
+      };
     }
-    return { bg: '#F0FDF4', text: '#16A34A' };
+    return {
+      label: isInverse ? 'Cao · Cần chống nắng' : 'Cần cải thiện',
+      bg: colors.status.errorBg,
+      text: colors.status.errorDark,
+      border: colors.status.errorBorder,
+    };
   };
 
   const prescribedRoutines = latestScan.recommendedRoutines || routines;
@@ -74,40 +92,40 @@ export const ScanResultModal: React.FC = () => {
       key: 'pores',
       label: 'Lỗ chân lông',
       icon: 'apps-outline',
-      iconBg: '#FFFBEB',
-      iconColor: '#D97706',
+      iconBg: colors.status.warningSoft,
+      iconColor: colors.status.warningDark,
       data: latestScan.metrics.pores,
     },
     {
       key: 'redness',
       label: 'Độ dịu da & Mao mạch',
       icon: 'flame-outline',
-      iconBg: '#FEF2F2',
-      iconColor: '#EF4444',
+      iconBg: colors.status.errorSoft,
+      iconColor: colors.status.error,
       data: latestScan.metrics.redness || { score: 82, text: 'Ổn định' },
     },
     {
       key: 'elasticity',
       label: 'Độ đàn hồi',
       icon: 'shield-checkmark-outline',
-      iconBg: '#EFF6FF',
-      iconColor: '#3B82F6',
+      iconBg: colors.status.infoBg,
+      iconColor: colors.status.info,
       data: latestScan.metrics.elasticity,
     },
     {
       key: 'pigmentation',
       label: 'Sắc tố & Đều màu',
       icon: 'color-wand-outline',
-      iconBg: '#ECFEFF',
-      iconColor: '#0891B2',
+      iconBg: colors.status.cyanBg,
+      iconColor: colors.status.cyan,
       data: latestScan.metrics.pigmentation || { score: 84, text: 'Đều màu' },
     },
     {
       key: 'wrinkles',
       label: 'Độ mịn & Rãnh nhăn',
       icon: 'pulse-outline',
-      iconBg: '#F3E8FF',
-      iconColor: '#8B5CF6',
+      iconBg: colors.status.purpleBg,
+      iconColor: colors.status.purple,
       data: latestScan.metrics.wrinkles || { score: 88, text: 'Mịn màng' },
     },
     {
@@ -129,7 +147,7 @@ export const ScanResultModal: React.FC = () => {
           style={styles.backButton}
           onPress={() => setCurrentScreen('main')}
         >
-          <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
+          <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Chẩn đoán & Liệu trình AI</Text>
         <TouchableOpacity
@@ -157,7 +175,7 @@ export const ScanResultModal: React.FC = () => {
         <View style={styles.scoreHero}>
           <View style={styles.avatarBorderWrapper}>
             <Image
-              source={latestScan.imageUri}
+              source={resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)}
               style={styles.faceResultImage}
               resizeMode="cover"
             />
@@ -193,7 +211,7 @@ export const ScanResultModal: React.FC = () => {
         {/* Heatmap Trigger Button */}
         <TouchableOpacity
           style={styles.heatmapCta}
-          onPress={() => setShowHeatmap(true)}
+          onPress={() => openHeatmap('scan_result')}
           activeOpacity={0.8}
         >
           <View style={styles.heatmapCtaIcon}>
@@ -209,29 +227,108 @@ export const ScanResultModal: React.FC = () => {
         </TouchableOpacity>
 
         {/* 7 Diagnostics Grid */}
-        <Text style={styles.sectionTitle}>7 Chỉ số chẩn đoán từ khuôn mặt</Text>
+        <View style={styles.metricsSectionHeader}>
+          <Text style={styles.sectionTitle}>7 Chỉ số chẩn đoán từ khuôn mặt</Text>
+          <Text style={styles.metricsSectionHint}>
+            Đánh giá trực tiếp từ kết cấu, độ ẩm và sắc tố ảnh khuôn mặt
+          </Text>
+        </View>
 
-        <View style={styles.metricsGrid}>
-          {allMetrics.map(item => {
-            const effectiveScore = item.isInverse
-              ? 100 - item.data.score
-              : item.data.score;
-            const pillColors = getStatusPillColors(effectiveScore);
+        <View style={styles.metricsRowsWrap}>
+          {[0, 2, 4].map(startIdx => {
+            const pair = allMetrics.slice(startIdx, startIdx + 2);
             return (
-              <Card key={item.key} style={styles.metricCard}>
-                <View style={[styles.metricIconWrap, { backgroundColor: item.iconBg }]}>
-                  <Ionicons name={item.icon as any} size={22} color={item.iconColor} />
-                </View>
-                <Text style={styles.metricCardLabel}>{item.label}</Text>
-                <Text style={styles.metricCardScore}>{item.data.score}%</Text>
-                <View style={[styles.statusPill, { backgroundColor: pillColors.bg }]}>
-                  <Text style={[styles.statusPillText, { color: pillColors.text }]}>
-                    {item.data.text}
-                  </Text>
-                </View>
-              </Card>
+              <View key={`metric-row-${startIdx}`} style={styles.metricRowPair}>
+                {pair.map(item => {
+                  const statusBadge = getMetricStatusBadge(item.data.score, item.isInverse);
+                  const detailText = (item.data.text || '').trim();
+                  return (
+                    <Card key={item.key} style={styles.metricCard}>
+                      <View style={styles.metricCardTop}>
+                        <View style={[styles.metricIconWrap, { backgroundColor: item.iconBg }]}>
+                          <Ionicons name={item.icon as any} size={20} color={item.iconColor} />
+                        </View>
+                        <Text style={styles.metricCardLabel} numberOfLines={2}>
+                          {item.label}
+                        </Text>
+                        <Text style={styles.metricCardScore}>{item.data.score}%</Text>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            {
+                              backgroundColor: statusBadge.bg,
+                              borderColor: statusBadge.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[styles.statusPillText, { color: statusBadge.text }]}
+                            numberOfLines={1}
+                          >
+                            {statusBadge.label}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {detailText.length > 0 && (
+                        <View style={styles.metricDescBox}>
+                          <Text style={styles.metricDescText}>{detailText}</Text>
+                        </View>
+                      )}
+                    </Card>
+                  );
+                })}
+              </View>
             );
           })}
+
+          {/* 7th Metric (UV Damage) as Balanced Full-Width Card */}
+          {(() => {
+            const uvItem = allMetrics[6];
+            if (!uvItem) return null;
+            const statusBadge = getMetricStatusBadge(uvItem.data.score, uvItem.isInverse);
+            const detailText = (uvItem.data.text || '').trim();
+            return (
+              <Card style={styles.metricCardFullWidth}>
+                <View style={styles.metricFullHeaderRow}>
+                  <View style={styles.metricFullLeft}>
+                    <View style={[styles.metricIconWrap, { backgroundColor: uvItem.iconBg, marginBottom: 0 }]}>
+                      <Ionicons name={uvItem.icon as any} size={20} color={uvItem.iconColor} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.metricFullLabel}>{uvItem.label}</Text>
+                      <Text style={styles.metricFullSubHint}>Chỉ số càng thấp càng an toàn</Text>
+                    </View>
+                  </View>
+                  <View style={styles.metricFullRight}>
+                    <Text style={styles.metricFullScore}>{uvItem.data.score}%</Text>
+                    <View
+                      style={[
+                        styles.statusPill,
+                        {
+                          backgroundColor: statusBadge.bg,
+                          borderColor: statusBadge.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.statusPillText, { color: statusBadge.text }]}
+                        numberOfLines={1}
+                      >
+                        {statusBadge.label}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                {detailText.length > 0 && (
+                  <View style={styles.metricDescBoxFull}>
+                    <Text style={styles.metricDescTextLeft}>{detailText}</Text>
+                  </View>
+                )}
+              </Card>
+            );
+          })()}
         </View>
 
         {/* AI Insight Card */}
@@ -247,6 +344,34 @@ export const ScanResultModal: React.FC = () => {
           </View>
           <Text style={styles.aiInsightText}>{latestScan.aiInsight}</Text>
         </View>
+
+        {/* Direct Region-by-Region Visual Observations (Forehead / Nose / Cheeks / Chin) */}
+        {latestScan.regionObservations && (
+          <View style={styles.regionBox}>
+            <View style={styles.aiInsightHeader}>
+              <Ionicons
+                name="scan-outline"
+                size={18}
+                color="#0D9488"
+                style={{ marginRight: 6 }}
+              />
+              <Text style={styles.regionTitle}>Quan sát trực tiếp từng vùng khuôn mặt</Text>
+            </View>
+            {(
+              [
+                { label: 'Vùng trán', text: latestScan.regionObservations.forehead },
+                { label: 'Vùng mũi', text: latestScan.regionObservations.nose },
+                { label: 'Hai bên má', text: latestScan.regionObservations.cheeks },
+                { label: 'Vùng cằm', text: latestScan.regionObservations.chin },
+              ] as const
+            ).map(zone => (
+              <View key={zone.label} style={styles.regionRow}>
+                <Text style={styles.regionLabel}>{zone.label}:</Text>
+                <Text style={styles.regionText}>{zone.text}</Text>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Prescribed Skincare Routines Directly From Face Scan */}
         <View style={styles.prescribedSection}>
@@ -386,9 +511,6 @@ export const ScanResultModal: React.FC = () => {
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      {/* Heatmap Modal */}
-      <HeatmapModal visible={showHeatmap} onClose={() => setShowHeatmap(false)} />
     </ScreenContainer>
   );
 };
@@ -405,7 +527,12 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border.light,
   },
   backButton: {
-    padding: 6,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: typography.size.lg,
@@ -497,9 +624,9 @@ const styles = StyleSheet.create({
   },
   diagnosisSummaryBox: {
     width: '100%',
-    backgroundColor: '#F0FDF9',
+    backgroundColor: colors.mintTint,
     borderWidth: 1,
-    borderColor: '#CCFBF1',
+    borderColor: colors.mintBorderLight,
     borderRadius: borderRadius.lg,
     padding: spacing.md,
     alignItems: 'center',
@@ -519,7 +646,7 @@ const styles = StyleSheet.create({
   diagnosisTypeValue: {
     fontSize: typography.size.sm,
     fontWeight: typography.weight.bold,
-    color: '#0D9488',
+    color: colors.teal,
   },
   concernsChipRow: {
     flexDirection: 'row',
@@ -533,7 +660,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: borderRadius.full,
     borderWidth: 1,
-    borderColor: '#99F6E4',
+    borderColor: colors.mintBorderSoft,
   },
   concernChipText: {
     fontSize: 11,
@@ -574,50 +701,149 @@ const styles = StyleSheet.create({
     fontSize: typography.size.lg,
     fontWeight: typography.weight.bold,
     color: colors.text.secondary,
-    marginBottom: spacing.sm,
-    lineHeight: 24,
+    marginBottom: 4,
+    lineHeight: 26,
   },
-  metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: spacing.md,
+  metricsSectionHeader: {
+    marginTop: 4,
+    marginBottom: spacing.md,
+  },
+  metricsSectionHint: {
+    fontSize: typography.size.xs,
+    color: colors.text.subtle,
+    lineHeight: 18,
+  },
+  metricsRowsWrap: {
+    gap: 12,
     marginBottom: spacing.xl,
   },
+  metricRowPair: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 12,
+  },
   metricCard: {
-    width: '48%',
-    padding: spacing.md,
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border.slate,
+  },
+  metricCardTop: {
+    width: '100%',
     alignItems: 'center',
   },
   metricIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.xs,
+    marginBottom: 8,
   },
   metricCardLabel: {
-    fontSize: typography.size.xs,
+    fontSize: 12.5,
+    fontWeight: typography.weight.semibold,
     color: colors.text.subtle,
     marginBottom: 4,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 17,
+    minHeight: 34,
   },
   metricCardScore: {
-    fontSize: typography.size.xl,
+    fontSize: 24,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
-    marginBottom: 6,
+    color: colors.text.primary,
+    marginBottom: 8,
+    lineHeight: 28,
   },
   statusPill: {
     paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: borderRadius.full,
+    borderWidth: 1,
+    alignSelf: 'center',
   },
   statusPillText: {
     fontSize: 11,
     fontWeight: typography.weight.bold,
+    lineHeight: 14,
+  },
+  metricDescBox: {
+    width: '100%',
+    marginTop: 10,
+    backgroundColor: colors.canvas,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+  },
+  metricDescText: {
+    fontSize: 12,
+    color: colors.text.slate,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  metricCardFullWidth: {
+    width: '100%',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border.slate,
+    gap: 10,
+  },
+  metricFullHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  metricFullLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  metricFullLabel: {
+    fontSize: 14,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+    lineHeight: 20,
+  },
+  metricFullSubHint: {
+    fontSize: 11.5,
+    color: colors.text.subtle,
+    marginTop: 2,
+  },
+  metricFullRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  metricFullScore: {
+    fontSize: 22,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+    lineHeight: 26,
+  },
+  metricDescBoxFull: {
+    width: '100%',
+    backgroundColor: colors.canvas,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+  },
+  metricDescTextLeft: {
+    fontSize: 12.5,
+    color: colors.text.slate,
+    lineHeight: 19,
+    textAlign: 'left',
   },
   aiInsightBox: {
     backgroundColor: colors.background.subtle,
@@ -641,6 +867,33 @@ const styles = StyleSheet.create({
     fontSize: typography.size.sm,
     color: colors.text.secondary,
     lineHeight: 22,
+  },
+  regionBox: {
+    backgroundColor: colors.canvas,
+    borderRadius: borderRadius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.xl,
+    borderWidth: 1,
+    borderColor: colors.border.slate,
+    gap: 8,
+  },
+  regionTitle: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.bold,
+    color: colors.text.slateDark,
+  },
+  regionRow: {
+    gap: 2,
+  },
+  regionLabel: {
+    fontSize: typography.size.xs,
+    fontWeight: typography.weight.bold,
+    color: colors.teal,
+  },
+  regionText: {
+    fontSize: typography.size.xs,
+    color: colors.text.secondary,
+    lineHeight: 18,
   },
   prescribedSection: {
     marginBottom: spacing.xl,

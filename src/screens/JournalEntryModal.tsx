@@ -8,6 +8,7 @@ import {
   ScrollView, 
   TextInput 
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
@@ -17,6 +18,7 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
+import { TagJournalModal } from './TagJournalModal';
 
 interface JournalEntryModalProps {
   visible: boolean;
@@ -34,6 +36,24 @@ export const JournalEntryModal: React.FC<JournalEntryModalProps> = ({
   const [note, setNote] = useState<string>('');
   const [water, setWater] = useState<number>(2.0);
   const [sleep, setSleep] = useState<number>(7.5);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [photoUri, setPhotoUri] = useState<string>('');
+  const [showTagModal, setShowTagModal] = useState<boolean>(false);
+
+  const handleAttachPhoto = async () => {
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.9,
+      });
+      if (!res.canceled && res.assets?.[0]?.uri) {
+        setPhotoUri(res.assets[0].uri);
+      }
+    } catch {
+      // Ignore
+    }
+  };
 
   const feelings: { id: SkinFeeling; icon: string; desc: string }[] = [
     { id: 'Căng', icon: 'water-outline', desc: 'Thiếu ẩm vùng má' },
@@ -44,13 +64,23 @@ export const JournalEntryModal: React.FC<JournalEntryModalProps> = ({
   ];
 
   const handleSave = () => {
+    const now = new Date();
+    const isoDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
     addJournalEntry({
-      date: 'Hôm nay, ' + new Date().toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+      date: 'Hôm nay, ' + now.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+      isoDate,
       skinCondition: selectedFeeling,
       note: note.trim() || 'Làn da ổn định, duy trì chu trình đều đặn.',
       waterIntake: water,
       sleepHours: sleep,
+      tags: selectedTags,
+      photoUri: photoUri || undefined,
     });
+    setNote('');
+    setSelectedTags([]);
+    setPhotoUri('');
     onClose();
   };
 
@@ -60,11 +90,6 @@ export const JournalEntryModal: React.FC<JournalEntryModalProps> = ({
         <Header
           title="Nhật ký làn da"
           onBack={onClose}
-          rightAction={
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-          }
         />
 
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -160,6 +185,53 @@ export const JournalEntryModal: React.FC<JournalEntryModalProps> = ({
             />
           </View>
 
+          {/* Section 3b: Tag Journal (Figma 37:1673) & Photo Attachment */}
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: spacing.lg }}>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                backgroundColor: colors.softMint,
+                borderWidth: 1,
+                borderColor: colors.mintBorderLight,
+                borderRadius: borderRadius.md,
+                paddingVertical: 11,
+              }}
+              onPress={() => setShowTagModal(true)}
+            >
+              <Ionicons name="pricetag-outline" size={16} color={colors.teal} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.teal }}>
+                {selectedTags.length > 0
+                  ? `Đã gắn ${selectedTags.length} thẻ`
+                  : 'Gắn thẻ yếu tố'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                backgroundColor: colors.canvas,
+                borderWidth: 1,
+                borderColor: colors.border.slate,
+                borderRadius: borderRadius.md,
+                paddingVertical: 11,
+              }}
+              onPress={handleAttachPhoto}
+            >
+              <Ionicons name="camera-outline" size={16} color={colors.text.secondary} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.text.secondary }}>
+                {photoUri ? 'Đã đính kèm ảnh ✓' : 'Đính kèm ảnh da'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Save Button */}
           <View style={styles.saveContainer}>
             <Button
@@ -170,6 +242,14 @@ export const JournalEntryModal: React.FC<JournalEntryModalProps> = ({
             />
           </View>
         </ScrollView>
+
+        <TagJournalModal
+          visible={showTagModal}
+          mode="assign"
+          initialSelectedTags={selectedTags}
+          onClose={() => setShowTagModal(false)}
+          onConfirmTags={setSelectedTags}
+        />
       </ScreenContainer>
     </Modal>
   );

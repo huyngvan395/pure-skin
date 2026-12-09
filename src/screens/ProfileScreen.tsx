@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,87 +8,52 @@ import {
   ScrollView,
   Modal,
   TextInput,
-  Switch,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
+import { Header } from '../components/common/Header';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { useApp } from '../store/AppContext';
-import {
-  loadStoredCredentials,
-  saveRuntimeCredentials,
-} from '../services/supabase';
+import { resolveImageSource } from '../utils/imageSource';
+import { SettingsModal } from './SettingsModal';
 
-const SKIN_TYPES = [
-  'Da dầu',
-  'Da khô',
-  'Da hỗn hợp',
-  'Da nhạy cảm',
-  'Da thường',
-];
+const DEFAULT_AVATAR = require('../assets/images/avatar_user.png');
 
-const CONCERN_OPTIONS = [
-  'Độ ẩm',
-  'Mụn & Thâm',
-  'Lỗ chân lông',
-  'Lão hóa sớm',
-  'Mẩn đỏ',
-  'Không đều màu',
-];
+const SKIN_TYPES = ['Da dầu', 'Da khô', 'Da hỗn hợp', 'Da nhạy cảm', 'Da thường'];
+const CONCERN_OPTIONS = ['Mụn', 'Nếp nhăn', 'Mẩn đỏ', 'Thâm nám', 'Khô da', 'Lỗ chân lông to'];
+const GENDER_OPTIONS = ['Nam', 'Nữ', 'Khác'];
+const SENSITIVITY_OPTIONS: Array<'Thấp' | 'Trung bình' | 'Cao'> = ['Thấp', 'Trung bình', 'Cao'];
 
 export const ProfileScreen: React.FC = () => {
-  const {
-    user,
-    updateUser,
-    signOutUser,
-    isSupabaseReady,
-    isGeminiReady,
-    refreshConnectionStatus,
-    setCurrentScreen,
-  } = useApp();
+  const { user, updateUser, setCurrentScreen } = useApp();
 
-  // Active sub-modal state
-  const [activeModal, setActiveModal] = useState<
-    null | 'edit_profile' | 'cloud_config' | 'notifications' | 'security' | 'help' | 'logout'
-  >(null);
-
-  // Edit profile form state
-  const [editName, setEditName] = useState(user.name);
-  const [editEmail, setEditEmail] = useState(user.email);
-  const [editLocation, setEditLocation] = useState(user.location);
-  const [editSkinType, setEditSkinType] = useState(user.skinType);
-  const [editConcerns, setEditConcerns] = useState<string[]>(user.concerns);
-  const [editGoals, setEditGoals] = useState(user.goals);
-
-  // Cloud config state
-  const [supabaseUrlInput, setSupabaseUrlInput] = useState('');
-  const [supabaseKeyInput, setSupabaseKeyInput] = useState('');
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-
-  // Settings toggles
-  const [morningNotify, setMorningNotify] = useState(true);
-  const [nightNotify, setNightNotify] = useState(true);
-  const [uvAlertNotify, setUvAlertNotify] = useState(true);
-  const [biometricEnabled, setBiometricEnabled] = useState(true);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showEditPersonal, setShowEditPersonal] = useState(false);
+  const [showEditSkin, setShowEditSkin] = useState(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const cfg = await loadStoredCredentials();
-      setSupabaseUrlInput(cfg.supabaseUrl || '');
-      setSupabaseKeyInput(cfg.supabaseAnonKey || '');
-      setGeminiKeyInput(cfg.geminiApiKey || '');
-    })();
-  }, [activeModal]);
+  // Edit Personal Info (Figma 37:4172)
+  const [editName, setEditName] = useState(user.name);
+  const [editGender, setEditGender] = useState(user.gender || 'Nam');
+  const [editBirthYear, setEditBirthYear] = useState(user.birthYear || '2002');
+  const [editLocation, setEditLocation] = useState(user.location);
+
+  // Edit Skin Profile (Figma 45:1761)
+  const [editSkinType, setEditSkinType] = useState(user.skinType);
+  const [editConcerns, setEditConcerns] = useState<string[]>(user.concerns);
+  const [editSensitivity, setEditSensitivity] = useState<'Thấp' | 'Trung bình' | 'Cao'>(
+    user.sensitivity || 'Trung bình'
+  );
+  const [editGoals, setEditGoals] = useState(user.goals);
 
   const showToast = (msg: string) => {
     setToastBanner(msg);
-    setTimeout(() => setToastBanner(null), 3000);
+    setTimeout(() => setToastBanner(null), 2800);
   };
 
   const handlePickAvatar = async () => {
@@ -99,64 +64,75 @@ export const ProfileScreen: React.FC = () => {
         aspect: [1, 1],
         quality: 0.85,
       });
-
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        updateUser({ avatar: { uri: result.assets[0].uri } });
-        showToast('Đã cập nhật ảnh đại diện thành công!');
+        const safeAvatar = resolveImageSource(result.assets[0]?.uri);
+        if (safeAvatar) {
+          updateUser({ avatar: safeAvatar });
+          showToast('Đã cập nhật ảnh đại diện thành công!');
+        }
       }
     } catch {
       showToast('Không thể mở thư viện ảnh trên thiết bị này.');
     }
   };
 
-  const toggleConcernSelection = (item: string) => {
+  const openEditPersonal = () => {
+    setEditName(user.name);
+    setEditGender(user.gender || 'Nam');
+    setEditBirthYear(user.birthYear || '2002');
+    setEditLocation(user.location);
+    setShowEditPersonal(true);
+  };
+
+  const openEditSkin = () => {
+    setEditSkinType(user.skinType);
+    setEditConcerns(user.concerns);
+    setEditSensitivity(user.sensitivity || 'Trung bình');
+    setEditGoals(user.goals);
+    setShowEditSkin(true);
+  };
+
+  const handleSavePersonal = () => {
+    updateUser({
+      name: editName.trim() || user.name,
+      gender: editGender,
+      birthYear: editBirthYear.trim() || '2002',
+      location: editLocation.trim() || user.location,
+    });
+    setShowEditPersonal(false);
+    showToast('Đã lưu thông tin cá nhân thành công!');
+  };
+
+  const handleSaveSkin = () => {
+    updateUser({
+      skinType: editSkinType,
+      concerns: editConcerns.length > 0 ? editConcerns : ['Mụn'],
+      sensitivity: editSensitivity,
+      goals: editGoals.trim() || user.goals,
+    });
+    setShowEditSkin(false);
+    showToast('Đã cập nhật hồ sơ làn da thành công!');
+  };
+
+  const toggleConcern = (item: string) => {
     setEditConcerns(prev =>
       prev.includes(item) ? prev.filter(c => c !== item) : [...prev, item]
     );
   };
 
-  const handleSaveProfile = () => {
-    updateUser({
-      name: editName.trim() || user.name,
-      email: editEmail.trim() || user.email,
-      location: editLocation.trim() || user.location,
-      skinType: editSkinType,
-      concerns: editConcerns.length > 0 ? editConcerns : ['Độ ẩm'],
-      goals: editGoals.trim() || user.goals,
-    });
-    setActiveModal(null);
-    showToast('Đã lưu thông tin hồ sơ & đặc điểm làn da!');
-  };
-
-  const handleSaveCloudConfig = async () => {
-    await saveRuntimeCredentials(
-      supabaseUrlInput.trim(),
-      supabaseKeyInput.trim(),
-      geminiKeyInput.trim()
-    );
-    await refreshConnectionStatus();
-    setActiveModal(null);
-    showToast('Đã lưu cấu hình kết nối Supabase & Gemini AI!');
-  };
-
   return (
     <ScreenContainer edges={['top']} backgroundColor={colors.background.white}>
+      {/* Header synced 100% with Figma 37:4010: Centered 'Hồ sơ' + Settings Gear Icon */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Hồ sơ cá nhân</Text>
+        <View style={{ width: 38 }} />
+        <Text style={styles.headerTitle}>Hồ sơ</Text>
         <TouchableOpacity
-          style={styles.editProfileHeaderBtn}
-          onPress={() => {
-            setEditName(user.name);
-            setEditEmail(user.email);
-            setEditLocation(user.location);
-            setEditSkinType(user.skinType);
-            setEditConcerns(user.concerns);
-            setEditGoals(user.goals);
-            setActiveModal('edit_profile');
-          }}
+          style={styles.gearBtn}
+          onPress={() => setShowSettings(true)}
+          activeOpacity={0.75}
+          accessibilityLabel="Cài đặt"
         >
-          <Ionicons name="create-outline" size={16} color={colors.primaryDark} />
-          <Text style={styles.editProfileHeaderText}>Chỉnh sửa</Text>
+          <Ionicons name="settings-outline" size={21} color={colors.text.primary} />
         </TouchableOpacity>
       </View>
 
@@ -171,508 +147,290 @@ export const ProfileScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* User Hero */}
-        <View style={styles.userHeroSection}>
-          <View style={styles.avatarWrapper}>
+        {/* User Avatar & Identity Hero (Figma 37:4010) */}
+        <View style={styles.heroSection}>
+          <View style={styles.avatarWrap}>
             <Image
-              source={
-                typeof user.avatar === 'string'
-                  ? { uri: user.avatar }
-                  : user.avatar?.uri
-                  ? user.avatar
-                  : user.avatar || require('../assets/images/avatar_user.png')
-              }
+              source={resolveImageSource(user.avatar, DEFAULT_AVATAR)}
               style={styles.avatarImage}
             />
             <TouchableOpacity
-              style={styles.editAvatarBtn}
-              activeOpacity={0.8}
+              style={styles.cameraBadge}
               onPress={handlePickAvatar}
+              activeOpacity={0.85}
             >
               <Ionicons name="camera" size={14} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
-
           <Text style={styles.userName}>{user.name}</Text>
-          <Text style={styles.userEmail}>{user.email}</Text>
-
-          <View style={styles.badgeRow}>
-            <View style={styles.skinTypeBadge}>
-              <Ionicons
-                name="sparkles"
-                size={12}
-                color={colors.primaryDark}
-                style={{ marginRight: 4 }}
-              />
-              <Text style={styles.skinTypeText}>{user.skinType}</Text>
-            </View>
-            <View style={styles.locationBadge}>
-              <Ionicons
-                name="location-outline"
-                size={12}
-                color={colors.text.light}
-                style={{ marginRight: 4 }}
-              />
-              <Text style={styles.locationText}>{user.location}</Text>
-            </View>
-          </View>
+          <Text style={styles.userEmail}>{user.email || 'user@pureskin.vn'}</Text>
         </View>
 
-        {/* Skin Characteristics Card */}
-        <Card style={styles.infoCard}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.cardSectionTitle}>Đặc điểm làn da</Text>
+        {/* Card 1: Hồ sơ da (Synced with Figma 37:4010) */}
+        <Card style={styles.sectionCard}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardTitle}>Hồ sơ da</Text>
             <TouchableOpacity onPress={() => setCurrentScreen('quiz')}>
-              <Text style={styles.retakeQuizLink}>Làm lại Quiz da →</Text>
+              <Text style={styles.retakeLink}>Làm lại Quiz da →</Text>
             </TouchableOpacity>
           </View>
 
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Loại da</Text>
-            <Text style={styles.detailValue}>{user.skinType}</Text>
-          </View>
-
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Mối quan tâm</Text>
-            <View style={styles.concernsContainer}>
-              {user.concerns.map((c, i) => (
-                <View key={i} style={styles.concernTag}>
-                  <Text style={styles.concernTagText}>{c}</Text>
-                </View>
-              ))}
+          <View style={styles.infoRow}>
+            <View style={[styles.rowIconBox, { backgroundColor: '#FFF5F5' }]}>
+              <Ionicons name="sunny-outline" size={18} color="#EA580C" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Loại da</Text>
+              <Text style={styles.rowValue}>{user.skinType}</Text>
             </View>
           </View>
 
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Mục tiêu</Text>
-            <Text style={styles.detailValue}>{user.goals}</Text>
+          <View style={styles.infoRow}>
+            <View style={[styles.rowIconBox, { backgroundColor: '#E6FDF8' }]}>
+              <Ionicons name="alert-circle-outline" size={18} color={colors.teal} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Vấn đề chính</Text>
+              <Text style={styles.rowValue}>
+                {user.concerns.length > 0 ? user.concerns.join(', ') : 'Chưa chọn'}
+              </Text>
+            </View>
           </View>
 
-          <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.detailLabel}>Tham gia</Text>
-            <Text style={styles.detailValue}>{user.joinedDate}</Text>
+          <View style={styles.infoRow}>
+            <View style={[styles.rowIconBox, { backgroundColor: '#EFF6FF' }]}>
+              <Ionicons name="shield-outline" size={18} color="#2563EB" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Mức độ nhạy cảm</Text>
+              <Text style={styles.rowValue}>{user.sensitivity || 'Trung bình'}</Text>
+            </View>
+          </View>
+
+          <View style={[styles.infoRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+            <View style={[styles.rowIconBox, { backgroundColor: '#FDF2F8' }]}>
+              <Ionicons name="disc-outline" size={18} color="#DB2777" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowLabel}>Mục tiêu</Text>
+              <Text style={styles.rowValue}>{user.goals}</Text>
+            </View>
           </View>
         </Card>
 
-        {/* App Settings Menu */}
-        <Card style={styles.settingsCard}>
-          <Text style={styles.cardSectionTitle}>Cài đặt ứng dụng</Text>
+        {/* Card 2: Thông tin tài khoản (Synced with Figma 37:4010) */}
+        <Card style={styles.sectionCard}>
+          <Text style={[styles.cardTitle, { marginBottom: 12 }]}>Thông tin tài khoản</Text>
 
-
-          <TouchableOpacity
-            style={styles.menuItem}
-            activeOpacity={0.7}
-            onPress={() => setActiveModal('notifications')}
-          >
-            <View style={styles.menuItemLeft}>
-              <View style={[styles.menuIconBox, { backgroundColor: '#EFF6FF' }]}>
-                <Ionicons name="notifications-outline" size={18} color="#3B82F6" />
-              </View>
-              <Text style={styles.menuItemTitle}>Cài đặt thông báo & Nhắc lịch</Text>
+          <View style={styles.kvRow}>
+            <View style={styles.kvLeft}>
+              <Ionicons name="calendar-outline" size={16} color={colors.text.subtle} />
+              <Text style={styles.kvLabel}>Thành viên từ</Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.text.light} />
-          </TouchableOpacity>
+            <Text style={styles.kvValue}>{user.joinedDate}</Text>
+          </View>
 
-          <TouchableOpacity
-            style={styles.menuItem}
-            activeOpacity={0.7}
-            onPress={() => setActiveModal('security')}
-          >
-            <View style={styles.menuItemLeft}>
-              <View style={[styles.menuIconBox, { backgroundColor: '#F0FDF4' }]}>
-                <Ionicons name="finger-print-outline" size={18} color="#22C55E" />
-              </View>
-              <Text style={styles.menuItemTitle}>Bảo mật sinh trắc học & Quyền riêng tư</Text>
+          <View style={styles.kvRow}>
+            <View style={styles.kvLeft}>
+              <Ionicons name="person-outline" size={16} color={colors.text.subtle} />
+              <Text style={styles.kvLabel}>Giới tính · Năm sinh</Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.text.light} />
-          </TouchableOpacity>
+            <Text style={styles.kvValue}>
+              {user.gender || 'Nam'} · {user.birthYear || '2002'}
+            </Text>
+          </View>
 
-          <TouchableOpacity
-            style={[styles.menuItem, { borderBottomWidth: 0 }]}
-            activeOpacity={0.7}
-            onPress={() => setActiveModal('help')}
-          >
-            <View style={styles.menuItemLeft}>
-              <View style={[styles.menuIconBox, { backgroundColor: '#FFFBEB' }]}>
-                <Ionicons name="help-circle-outline" size={18} color="#F59E0B" />
-              </View>
-              <Text style={styles.menuItemTitle}>Trợ giúp & Đóng góp ý kiến</Text>
+          <View style={[styles.kvRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+            <View style={styles.kvLeft}>
+              <Ionicons name="location-outline" size={16} color={colors.text.subtle} />
+              <Text style={styles.kvLabel}>Khu vực</Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.text.light} />
-          </TouchableOpacity>
+            <Text style={styles.kvValue}>{user.location}</Text>
+          </View>
         </Card>
 
-        {/* Logout Button */}
-        <TouchableOpacity
-          style={styles.logoutButton}
-          activeOpacity={0.8}
-          onPress={() => setActiveModal('logout')}
-        >
-          <Ionicons
-            name="log-out-outline"
-            size={18}
-            color="#EF4444"
-            style={{ marginRight: 8 }}
-          />
-          <Text style={styles.logoutText}>Đăng xuất</Text>
-        </TouchableOpacity>
+        {/* 2 Primary Bottom Buttons (Synced 100% with Figma 37:4010) */}
+        <View style={styles.bottomCtaGroup}>
+          <TouchableOpacity
+            style={styles.mintSolidBtn}
+            onPress={openEditPersonal}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="create-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.mintSolidBtnText}>Chỉnh sửa hồ sơ</Text>
+          </TouchableOpacity>
 
-        <Text style={styles.versionText}>Phiên bản 1.0.0 (PureSkin AI 2026)</Text>
+          <TouchableOpacity
+            style={styles.mintOutlineBtn}
+            onPress={openEditSkin}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="water-outline" size={18} color={colors.primary} />
+            <Text style={styles.mintOutlineBtnText}>Chỉnh sửa hồ sơ da</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
 
-      {/* 1. Edit Profile & Skin Modal */}
+      {/* Full Screen 1: Edit Personal Info (Figma 37:4172 — Circular < Back, NO X) */}
       <Modal
-        visible={activeModal === 'edit_profile'}
-        transparent
+        visible={showEditPersonal}
         animationType="slide"
-        onRequestClose={() => setActiveModal(null)}
+        onRequestClose={() => setShowEditPersonal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Chỉnh sửa hồ sơ & Làn da</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.inputLabel}>Họ và tên</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="Nhập họ tên"
+        <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
+          <Header
+            title="Chỉnh sửa thông tin cá nhân"
+            onBack={() => setShowEditPersonal(false)}
+          />
+          <ScrollView contentContainerStyle={styles.formScroll} showsVerticalScrollIndicator={false}>
+            <TouchableOpacity style={styles.editAvatarWrap} onPress={handlePickAvatar} activeOpacity={0.8}>
+              <Image
+                source={resolveImageSource(user.avatar, DEFAULT_AVATAR)}
+                style={styles.avatarImage}
               />
+              <Text style={styles.changePhotoText}>Chạm để đổi ảnh</Text>
+            </TouchableOpacity>
 
-              <Text style={styles.inputLabel}>Email</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editEmail}
-                onChangeText={setEditEmail}
-                placeholder="Nhập email"
-                autoCapitalize="none"
-              />
-
-              <Text style={styles.inputLabel}>Khu vực</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editLocation}
-                onChangeText={setEditLocation}
-                placeholder="VD: Hà Nội, Việt Nam"
-              />
-
-              <Text style={styles.inputLabel}>Loại da hiện tại</Text>
-              <View style={styles.chipsWrap}>
-                {SKIN_TYPES.map(st => {
-                  const selected = editSkinType === st;
-                  return (
-                    <TouchableOpacity
-                      key={st}
-                      style={[styles.chipBtn, selected && styles.chipBtnActive]}
-                      onPress={() => setEditSkinType(st)}
-                    >
-                      <Text
-                        style={[styles.chipBtnText, selected && styles.chipBtnTextActive]}
-                      >
-                        {st}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.inputLabel}>Mối quan tâm chính</Text>
-              <View style={styles.chipsWrap}>
-                {CONCERN_OPTIONS.map(c => {
-                  const selected = editConcerns.includes(c);
-                  return (
-                    <TouchableOpacity
-                      key={c}
-                      style={[styles.chipBtn, selected && styles.chipBtnActive]}
-                      onPress={() => toggleConcernSelection(c)}
-                    >
-                      <Text
-                        style={[styles.chipBtnText, selected && styles.chipBtnTextActive]}
-                      >
-                        {c}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.inputLabel}>Mục tiêu chăm sóc da</Text>
-              <TextInput
-                style={styles.textInput}
-                value={editGoals}
-                onChangeText={setEditGoals}
-                placeholder="VD: Cấp ẩm sâu & Sáng mịn"
-              />
-
-              <Button
-                title="Lưu thay đổi"
-                size="lg"
-                onPress={handleSaveProfile}
-                style={{ marginTop: spacing.lg }}
-              />
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 2. Supabase & Gemini AI Configuration Modal */}
-      <Modal
-        visible={activeModal === 'cloud_config'}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setActiveModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Cấu hình Supabase & Gemini AI</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.infoNoticeBox}>
-                <Ionicons name="information-circle" size={18} color="#0D9488" />
-                <Text style={styles.infoNoticeText}>
-                  Bạn có thể cấu hình qua file .env hoặc nhập trực tiếp tại đây. File SQL khởi tạo bảng & RLS nằm tại: supabase/schema.sql
-                </Text>
-              </View>
-
-              <Text style={styles.inputLabel}>Supabase Project URL</Text>
-              <TextInput
-                style={styles.textInput}
-                value={supabaseUrlInput}
-                onChangeText={setSupabaseUrlInput}
-                placeholder="https://xyzcompany.supabase.co"
-                autoCapitalize="none"
-              />
-
-              <Text style={styles.inputLabel}>Supabase Anon Public Key</Text>
-              <TextInput
-                style={styles.textInput}
-                value={supabaseKeyInput}
-                onChangeText={setSupabaseKeyInput}
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                autoCapitalize="none"
-              />
-
-              <Text style={styles.inputLabel}>Google Gemini API Key (Phân tích ảnh & Chat AI)</Text>
-              <TextInput
-                style={styles.textInput}
-                value={geminiKeyInput}
-                onChangeText={setGeminiKeyInput}
-                placeholder="AIzaSy..."
-                autoCapitalize="none"
-              />
-
-              <Button
-                title="Lưu & Kết nối ngay"
-                size="lg"
-                onPress={handleSaveCloudConfig}
-                style={{ marginTop: spacing.lg }}
-              />
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 3. Notifications Modal */}
-      <Modal
-        visible={activeModal === 'notifications'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActiveModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Cài đặt thông báo</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Nhắc chu trình buổi sáng (07:30)</Text>
-                <Text style={styles.switchSub}>Nhắc làm sạch, Vitamin C & Kem chống nắng</Text>
-              </View>
-              <Switch
-                value={morningNotify}
-                onValueChange={setMorningNotify}
-                trackColor={{ false: '#E2E8F0', true: colors.primary }}
-              />
-            </View>
-
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Nhắc chu trình buổi tối (21:30)</Text>
-                <Text style={styles.switchSub}>Nhắc tẩy trang, BHA/Retinol & Phục hồi</Text>
-              </View>
-              <Switch
-                value={nightNotify}
-                onValueChange={setNightNotify}
-                trackColor={{ false: '#E2E8F0', true: colors.primary }}
-              />
-            </View>
-
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Cảnh báo tia UV cao trong ngày</Text>
-                <Text style={styles.switchSub}>Thông báo khi chỉ số UV vượt ngưỡng 7+</Text>
-              </View>
-              <Switch
-                value={uvAlertNotify}
-                onValueChange={setUvAlertNotify}
-                trackColor={{ false: '#E2E8F0', true: colors.primary }}
-              />
-            </View>
-
-            <Button
-              title="Hoàn tất"
-              size="lg"
-              onPress={() => {
-                setActiveModal(null);
-                showToast('Đã lưu cài đặt nhắc nhở thông báo!');
-              }}
-              style={{ marginTop: spacing.lg }}
+            <Text style={styles.fieldLabel}>Họ và tên</Text>
+            <TextInput
+              style={styles.textInput}
+              value={editName}
+              onChangeText={setEditName}
+              placeholder="Nhập họ và tên"
             />
-          </View>
-        </View>
-      </Modal>
 
-      {/* 4. Security Modal */}
-      <Modal
-        visible={activeModal === 'security'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActiveModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Bảo mật & Quyền riêng tư</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
+            <Text style={styles.fieldLabel}>Giới tính</Text>
+            <View style={styles.segmentRow}>
+              {GENDER_OPTIONS.map(g => {
+                const active = editGender === g;
+                return (
+                  <TouchableOpacity
+                    key={g}
+                    style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                    onPress={() => setEditGender(g)}
+                  >
+                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{g}</Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>Mở khóa bằng FaceID / Vân tay</Text>
-                <Text style={styles.switchSub}>Bảo vệ hình ảnh quét da cá nhân của bạn</Text>
-              </View>
-              <Switch
-                value={biometricEnabled}
-                onValueChange={setBiometricEnabled}
-                trackColor={{ false: '#E2E8F0', true: colors.primary }}
-              />
-            </View>
+            <Text style={styles.fieldLabel}>Năm sinh</Text>
+            <TextInput
+              style={styles.textInput}
+              value={editBirthYear}
+              onChangeText={setEditBirthYear}
+              keyboardType="number-pad"
+              maxLength={4}
+              placeholder="VD: 2002"
+            />
 
-            <View style={styles.infoNoticeBox}>
-              <Ionicons name="shield-checkmark" size={18} color="#0D9488" />
-              <Text style={styles.infoNoticeText}>
-                Dữ liệu hình ảnh quét khuôn mặt được bảo vệ bởi chính sách Row Level Security (RLS) trên Supabase. Chỉ tài khoản của bạn mới có quyền truy cập.
+            <Text style={styles.fieldLabel}>Khu vực</Text>
+            <TextInput
+              style={styles.textInput}
+              value={editLocation}
+              onChangeText={setEditLocation}
+              placeholder="TP. Hồ Chí Minh / Hà Nội / Đà Nẵng"
+            />
+
+            <View style={styles.privacyBox}>
+              <Ionicons name="shield-checkmark-outline" size={18} color={colors.teal} />
+              <Text style={styles.privacyText}>
+                Thông tin cá nhân của bạn được lưu trữ an toàn và chỉ dùng để cá nhân hóa trải nghiệm chăm sóc da.
               </Text>
             </View>
 
-            <Button
-              title="Đóng"
-              size="lg"
-              onPress={() => setActiveModal(null)}
-              style={{ marginTop: spacing.md }}
-            />
-          </View>
-        </View>
+            <Button title="Lưu thay đổi" size="lg" onPress={handleSavePersonal} />
+          </ScrollView>
+        </ScreenContainer>
       </Modal>
 
-      {/* 5. Help Modal */}
+      {/* Full Screen 2: Edit Skin Profile (Figma 45:1761 — Circular < Back, NO X) */}
       <Modal
-        visible={activeModal === 'help'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActiveModal(null)}
+        visible={showEditSkin}
+        animationType="slide"
+        onRequestClose={() => setShowEditSkin(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Trợ giúp & Hỗ trợ</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
+        <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
+          <Header
+            title="Chỉnh sửa hồ sơ da"
+            onBack={() => setShowEditSkin(false)}
+          />
+          <ScrollView contentContainerStyle={styles.formScroll} showsVerticalScrollIndicator={false}>
+            <Text style={styles.fieldLabel}>Loại da</Text>
+            <View style={styles.chipWrap}>
+              {SKIN_TYPES.map(st => {
+                const active = editSkinType === st;
+                return (
+                  <TouchableOpacity
+                    key={st}
+                    style={[styles.choiceChip, active && styles.choiceChipActive]}
+                    onPress={() => setEditSkinType(st)}
+                  >
+                    <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
+                      {st}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
-            <Text style={styles.helpParagraph}>
-              • <Text style={{ fontWeight: '700' }}>Hotline Tư vấn Da liễu:</Text> 1900 8888 (08:00 - 22:00)
-            </Text>
-            <Text style={styles.helpParagraph}>
-              • <Text style={{ fontWeight: '700' }}>Email hỗ trợ kỹ thuật:</Text> support@pureskin.ai
-            </Text>
-            <Text style={styles.helpParagraph}>
-              • <Text style={{ fontWeight: '700' }}>Trợ lý AI 24/7:</Text> Nhấn vào biểu tượng khung chat ở góc phải màn hình Phân tích để hỏi đáp tức thì.
-            </Text>
+            <Text style={styles.fieldLabel}>Vấn đề về da</Text>
+            <View style={styles.chipWrap}>
+              {CONCERN_OPTIONS.map(c => {
+                const active = editConcerns.includes(c);
+                return (
+                  <TouchableOpacity
+                    key={c}
+                    style={[styles.choiceChip, active && styles.choiceChipActive]}
+                    onPress={() => toggleConcern(c)}
+                  >
+                    <Text style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
+                      {c}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.fieldLabel}>Mức độ nhạy cảm</Text>
+            <View style={styles.segmentRow}>
+              {SENSITIVITY_OPTIONS.map(lvl => {
+                const active = editSensitivity === lvl;
+                return (
+                  <TouchableOpacity
+                    key={lvl}
+                    style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                    onPress={() => setEditSensitivity(lvl)}
+                  >
+                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                      {lvl}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.fieldLabel}>Mục tiêu chăm sóc da</Text>
+            <TextInput
+              style={styles.textInput}
+              value={editGoals}
+              onChangeText={setEditGoals}
+              placeholder="VD: Da sạch mụn, đều màu"
+            />
 
             <Button
-              title="Mở Trợ lý Chăm sóc Da AI"
+              title="Lưu thay đổi"
               size="lg"
-              onPress={() => {
-                setActiveModal(null);
-                setCurrentScreen('chat');
-              }}
-              style={{ marginTop: spacing.lg }}
+              onPress={handleSaveSkin}
+              style={{ marginTop: 12 }}
             />
-          </View>
-        </View>
+          </ScrollView>
+        </ScreenContainer>
       </Modal>
 
-      {/* 6. Logout Confirmation Modal */}
-      <Modal
-        visible={activeModal === 'logout'}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setActiveModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Xác nhận đăng xuất</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Ionicons name="close" size={24} color={colors.text.secondary} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.helpParagraph}>
-              Bạn có chắc chắn muốn đăng xuất khỏi tài khoản {user.email}? Dữ liệu chu trình và lịch sử quét của bạn vẫn được lưu trữ an toàn.
-            </Text>
-
-            <View style={styles.logoutActionsRow}>
-              <TouchableOpacity
-                style={styles.cancelModalBtn}
-                onPress={() => setActiveModal(null)}
-              >
-                <Text style={styles.cancelModalText}>Hủy bỏ</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.confirmLogoutBtn}
-                onPress={async () => {
-                  setActiveModal(null);
-                  await signOutUser();
-                }}
-              >
-                <Text style={styles.confirmLogoutText}>Đăng xuất ngay</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* Full Screen 3: Settings Hub (Figma 37:4259, 37:4312, 37:4385) */}
+      <SettingsModal visible={showSettings} onClose={() => setShowSettings(false)} />
     </ScreenContainer>
   );
 };
@@ -685,436 +443,295 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.screenPadding,
     backgroundColor: colors.background.white,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.subtle,
   },
   headerTitle: {
-    fontSize: typography.size.xl,
+    fontSize: 18,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
+    color: colors.text.primary,
   },
-  editProfileHeaderBtn: {
-    flexDirection: 'row',
+  gearBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.background.subtle,
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: borderRadius.full,
-  },
-  editProfileHeaderText: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.primaryDark,
+    justifyContent: 'center',
   },
   toastBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.primaryDark,
+    backgroundColor: colors.teal,
     marginHorizontal: spacing.screenPadding,
-    marginBottom: spacing.xs,
-    paddingHorizontal: spacing.md,
+    marginTop: 10,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: borderRadius.md,
+    borderRadius: 12,
   },
   toastText: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.medium,
     color: '#FFFFFF',
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.medium,
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: spacing.screenPadding,
-    paddingTop: spacing.md,
-    paddingBottom: 40,
+    paddingTop: 20,
+    paddingBottom: 36,
   },
-  userHeroSection: {
+  heroSection: {
     alignItems: 'center',
-    marginBottom: spacing.lg,
+    marginBottom: 20,
   },
-  avatarWrapper: {
+  avatarWrap: {
     position: 'relative',
-    marginBottom: spacing.md,
+    marginBottom: 12,
   },
   avatarImage: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    borderWidth: 3,
-    borderColor: colors.primarySoft,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: '#F3F4F6',
   },
-  editAvatarBtn: {
+  cameraBadge: {
     position: 'absolute',
-    bottom: 0,
     right: 0,
+    bottom: 0,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: colors.primary,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.background.white,
   },
   userName: {
-    fontSize: typography.size.lg,
+    fontSize: 22,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
-    marginBottom: 4,
+    color: colors.text.primary,
   },
   userEmail: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.regular,
+    fontSize: 13.5,
     color: colors.text.subtle,
-    marginBottom: spacing.sm,
+    marginTop: 3,
   },
-  badgeRow: {
+  sectionCard: {
+    padding: 16,
+    marginBottom: 14,
+  },
+  cardHeaderRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+  },
+  retakeLink: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.semibold,
+    color: colors.teal,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingBottom: 12,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  rowIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowLabel: {
+    fontSize: 12,
+    color: colors.text.subtle,
+  },
+  rowValue: {
+    fontSize: 14.5,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.text.primary,
+    marginTop: 2,
+  },
+  kvRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 11,
+    marginBottom: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  kvLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
-  skinTypeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primaryLight,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: borderRadius.full,
-  },
-  skinTypeText: {
-    fontSize: 11,
-    fontFamily: typography.fontFamily.medium,
-    fontWeight: typography.weight.semibold,
-    color: colors.primaryDark,
-  },
-  locationBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.background.subtle,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: borderRadius.full,
-  },
-  locationText: {
-    fontSize: 11,
-    fontFamily: typography.fontFamily.regular,
+  kvLabel: {
+    fontSize: 13.5,
     color: colors.text.subtle,
   },
-  cloudCard: {
-    padding: spacing.md,
-    marginBottom: spacing.lg,
-    backgroundColor: '#F0FDF9',
-    borderWidth: 1,
-    borderColor: '#CCFBF1',
+  kvValue: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.text.primary,
   },
-  cloudHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.sm,
-  },
-  cloudTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cloudCardTitle: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.bold,
-    color: '#0D9488',
-  },
-  configPillBtn: {
-    backgroundColor: colors.background.white,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: borderRadius.full,
-    borderWidth: 1,
-    borderColor: '#0D9488',
-  },
-  configPillText: {
-    fontSize: 11,
-    fontFamily: typography.fontFamily.bold,
-    color: '#0D9488',
-  },
-  cloudStatusGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+  bottomCtaGroup: {
     gap: 10,
     marginTop: 6,
   },
-  cloudStatusItem: {
+  mintSolidBtn: {
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.background.white,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: borderRadius.full,
-    borderWidth: 1,
-    borderColor: '#CCFBF1',
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  cloudStatusLabel: {
-    fontSize: 11,
-    fontFamily: typography.fontFamily.medium,
-    color: colors.text.secondary,
-  },
-  infoCard: {
-    padding: spacing.md,
-    marginBottom: spacing.lg,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.sm,
-  },
-  cardSectionTitle: {
-    fontSize: typography.size.md,
-    fontFamily: typography.fontFamily.bold,
-    fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
-  },
-  retakeQuizLink: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.primaryDark,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.light,
-    gap: 12,
-  },
-  detailLabel: {
-    width: 90,
-    flexShrink: 0,
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.regular,
-    color: colors.text.subtle,
-    paddingTop: 2,
-  },
-  detailValue: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.medium,
-    fontWeight: typography.weight.medium,
-    color: colors.text.secondary,
-    lineHeight: 20,
-  },
-  concernsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    justifyContent: 'flex-end',
-    maxWidth: '65%',
-  },
-  concernTag: {
-    backgroundColor: colors.background.subtle,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: borderRadius.full,
-  },
-  concernTagText: {
-    fontSize: 10,
-    fontFamily: typography.fontFamily.medium,
-    color: colors.text.secondary,
-  },
-  settingsCard: {
-    padding: spacing.md,
-    marginBottom: spacing.xl,
-  },
-  menuItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.light,
-  },
-  menuItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  menuIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.md,
+    gap: 8,
   },
-  menuItemTitle: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.medium,
-    color: colors.text.secondary,
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    backgroundColor: '#FEF2F2',
-    height: 48,
-    borderRadius: borderRadius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.lg,
-  },
-  logoutText: {
-    fontSize: typography.size.sm,
+  mintSolidBtnText: {
+    fontSize: 15,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: '#EF4444',
+    color: '#FFFFFF',
   },
-  versionText: {
-    fontSize: 10,
-    fontFamily: typography.fontFamily.regular,
-    color: colors.text.light,
-    textAlign: 'center',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    backgroundColor: colors.background.white,
-    borderTopLeftRadius: borderRadius.xl,
-    borderTopRightRadius: borderRadius.xl,
-    padding: spacing.xl,
-    maxHeight: '88%',
-  },
-  modalHeader: {
+  mintOutlineBtn: {
+    height: 50,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: colors.primary,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.lg,
+    justifyContent: 'center',
+    gap: 8,
   },
-  modalTitle: {
-    fontSize: typography.size.lg,
+  mintOutlineBtnText: {
+    fontSize: 15,
     fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.primary,
+  },
+  formScroll: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 18,
+    paddingBottom: 36,
+  },
+  editAvatarWrap: {
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  changePhotoText: {
+    marginTop: 8,
+    fontSize: 13,
+    fontFamily: typography.fontFamily.semibold,
+    color: colors.teal,
+  },
+  fieldLabel: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
     color: colors.text.primary,
-  },
-  inputLabel: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
-    marginBottom: 6,
-    marginTop: spacing.sm,
+    marginBottom: 8,
+    marginTop: 12,
   },
   textInput: {
-    backgroundColor: colors.background.subtle,
-    borderRadius: borderRadius.md,
-    paddingHorizontal: spacing.md,
-    height: 44,
-    fontSize: typography.size.sm,
-    color: colors.text.primary,
+    height: 48,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border.light,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+    paddingHorizontal: 14,
+    fontSize: 14.5,
+    color: colors.text.primary,
   },
-  chipsWrap: {
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  segmentBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnActive: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFFCF8',
+  },
+  segmentText: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.medium,
+    color: colors.text.subtle,
+  },
+  segmentTextActive: {
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.teal,
+  },
+  privacyBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#EFFCF8',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    padding: 12,
+    marginTop: 18,
+    marginBottom: 20,
+  },
+  privacyText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: colors.text.muted,
+    lineHeight: 18,
+  },
+  chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginVertical: 4,
   },
-  chipBtn: {
-    backgroundColor: colors.background.subtle,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  choiceChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: borderRadius.full,
     borderWidth: 1,
-    borderColor: colors.border.light,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
   },
-  chipBtnActive: {
-    backgroundColor: colors.primaryLight,
+  choiceChipActive: {
     borderColor: colors.primary,
+    backgroundColor: '#EFFCF8',
   },
-  chipBtnText: {
-    fontSize: typography.size.xs,
+  choiceChipText: {
+    fontSize: 13,
     color: colors.text.subtle,
+    fontFamily: typography.fontFamily.medium,
   },
-  chipBtnTextActive: {
-    color: colors.primaryDark,
+  choiceChipTextActive: {
+    color: colors.teal,
     fontFamily: typography.fontFamily.bold,
-  },
-  infoNoticeBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#F0FDF9',
-    borderWidth: 1,
-    borderColor: '#CCFBF1',
-    padding: spacing.md,
-    borderRadius: borderRadius.md,
-    marginVertical: spacing.sm,
-  },
-  infoNoticeText: {
-    flex: 1,
-    fontSize: typography.size.xs,
-    color: '#0D9488',
-    lineHeight: 18,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.light,
-  },
-  switchTitle: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
-  },
-  switchSub: {
-    fontSize: typography.size.xs,
-    color: colors.text.subtle,
-    marginTop: 2,
-  },
-  helpParagraph: {
-    fontSize: typography.size.sm,
-    color: colors.text.body,
-    lineHeight: 22,
-    marginBottom: spacing.sm,
-  },
-  logoutActionsRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.lg,
-  },
-  cancelModalBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: borderRadius.md,
-    backgroundColor: colors.background.subtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelModalText: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
-  },
-  confirmLogoutBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: borderRadius.md,
-    backgroundColor: '#EF4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmLogoutText: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.bold,
-    color: '#FFFFFF',
+    fontWeight: typography.weight.bold,
   },
 });

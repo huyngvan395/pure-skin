@@ -1,50 +1,87 @@
 export const colors = {
+  // Brand Core Tokens (100% synced with Figma PureSkin Design System)
   primary: '#55DBBA',
-  primaryDark: '#37C6A3',
+  primaryDark: '#0D9488',
+  teal: '#0D9488',
+  tealDark: '#0F766E',
   primaryLight: 'rgba(85, 219, 186, 0.1)',
   primaryLightest: 'rgba(85, 219, 186, 0.05)',
   primarySoft: '#E6FDF8',
-  
+  softMint: '#E6FDF8',
+  mintTint: '#F0FDF9',
+  mintBorderLight: '#CCFBF1',
+  mintBorderSoft: '#99F6E4',
+  mintBorderStrong: '#A7F3D0',
+
+  blush: '#FFCECE',
   secondaryPink: '#FFCECE',
   secondaryPinkLight: 'rgba(255, 206, 206, 0.3)',
   secondaryPinkSubtle: 'rgba(255, 206, 206, 0.15)',
-  
+
+  // Canvas & Surfaces
+  canvas: '#F8FAFC',
   text: {
     primary: '#111827',
     secondary: '#1F2937',
     body: '#374151',
+    slate: '#475569',
+    slateDark: '#0F172A',
+    slateLight: '#CBD5E1',
+    slateMuted: '#94A3B8',
     muted: '#4B5563',
     subtle: '#6B7280',
     light: '#9CA3AF',
     placeholder: '#ADAEBC',
     white: '#FFFFFF',
   },
-  
+
   background: {
     white: '#FFFFFF',
-    light: '#F9FAFB',
+    canvas: '#F8FAFC',
+    light: '#F8FAFC',
     subtle: '#F3F4F6',
+    slateLight: '#F1F5F9',
     card: '#FFFFFF',
     input: '#FFFFFF',
+    darkCanvas: '#0A1019',
+    darkSurface: '#131D2B',
   },
-  
+
   border: {
     light: '#F3F4F6',
+    subtle: '#F1F5F9',
+    slate: '#E2E8F0',
     medium: '#E5E7EB',
     dark: '#D1D5DB',
     active: '#55DBBA',
   },
-  
+
   status: {
-    success: '#55DBBA',
+    success: '#10B981',
+    successDark: '#059669',
+    successBg: '#ECFDF5',
     warning: '#F59E0B',
+    warningDark: '#B45309',
+    warningBg: '#FEF3C7',
+    warningBorder: '#FDE68A',
+    warningSoft: '#FFFBEB',
     error: '#EF4444',
+    errorDark: '#B91C1C',
+    errorBg: '#FEE2E2',
+    errorSoft: '#FEF2F2',
+    errorBorder: '#FECACA',
+    errorLight: '#F87171',
     info: '#3B82F6',
+    infoBg: '#EFF6FF',
+    cyan: '#0891B2',
+    cyanBg: '#ECFEFF',
+    purple: '#8B5CF6',
+    purpleBg: '#F3E8FF',
   },
-  
+
   gradient: {
     mintToPink: ['rgba(85, 219, 186, 0.15)', 'rgba(255, 206, 206, 0.25)'],
     pinkToMint: ['rgba(255, 206, 206, 0.2)', 'rgba(85, 219, 186, 0.1)'],
-    mintButton: ['#55DBBA', '#42C9A6'],
-  }
+    mintButton: ['#55DBBA', '#0D9488'],
+  },
 };

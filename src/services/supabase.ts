@@ -111,3 +111,19 @@ export const getSupabase = (): SupabaseClient | null => {
   return null;
 };
 
+/**
+ * Ephemeral Supabase client with session persistence disabled.
+ * Used when an authenticated Admin creates another Admin account via Auth signUp
+ * so the active Admin's session is never overwritten or signed out.
+ */
+export const createEphemeralSupabaseClient = (): SupabaseClient | null => {
+  if (!isSupabaseConfigured()) return null;
+  return createClient(cachedSupabaseUrl, cachedSupabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+};
+

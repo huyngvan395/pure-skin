@@ -16,6 +16,7 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
+import { resolveImageSource } from '../utils/imageSource';
 
 export const ArticleDetailModal: React.FC = () => {
   const { selectedArticle, setSelectedArticle, bookmarkedArticleIds, toggleBookmark } = useApp();
@@ -64,7 +65,7 @@ export const ArticleDetailModal: React.FC = () => {
             onPress={() => setSelectedArticle(null)}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Ionicons name="arrow-back" size={22} color={colors.text.secondary} />
+            <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
           </TouchableOpacity>
 
           <View style={styles.topRightActions}>
@@ -90,13 +91,18 @@ export const ArticleDetailModal: React.FC = () => {
         {/* Continuous Scrollable Article (Figma 63:4, height 3226px) */}
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           {/* Hero Image */}
-          <View style={styles.heroWrapper}>
-            <Image 
-              source={selectedArticle.image} 
-              style={styles.heroImage}
-              resizeMode="cover"
-            />
-          </View>
+          {(() => {
+            const heroSource = resolveImageSource(selectedArticle.image);
+            return heroSource ? (
+              <View style={styles.heroWrapper}>
+                <Image 
+                  source={heroSource} 
+                  style={styles.heroImage}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null;
+          })()}
 
           {/* Article Header & Meta */}
           <View style={styles.metaRow}>
@@ -112,13 +118,16 @@ export const ArticleDetailModal: React.FC = () => {
 
           {/* Author Card */}
           <View style={styles.authorCard}>
-            {selectedArticle.authorImage ? (
-              <Image source={selectedArticle.authorImage} style={styles.authorAvatar} />
-            ) : (
-              <View style={styles.authorPlaceholder}>
-                <Ionicons name="person" size={20} color={colors.primary} />
-              </View>
-            )}
+            {(() => {
+              const authorSource = resolveImageSource(selectedArticle.authorImage);
+              return authorSource ? (
+                <Image source={authorSource} style={styles.authorAvatar} />
+              ) : (
+                <View style={styles.authorPlaceholder}>
+                  <Ionicons name="person" size={20} color={colors.primary} />
+                </View>
+              );
+            })()}
             <View style={styles.authorInfo}>
               <Text style={styles.authorName}>{selectedArticle.author}</Text>
               <Text style={styles.authorTitle}>Chuyên gia Da liễu & Cố vấn PureSkin</Text>

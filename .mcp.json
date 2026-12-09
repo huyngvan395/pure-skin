@@ -1,0 +1,8 @@
+{
+	"mcpServers": {
+		"my-mcp-server-fa2d75bd": {
+			"url": "https://mcp.figma.com/mcp",
+			"type": "http"
+		}
+	}
+}

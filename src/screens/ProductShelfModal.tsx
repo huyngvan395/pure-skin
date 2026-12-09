@@ -18,6 +18,10 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
+import { ProductItem } from '../types';
+import { ProductDetailModal } from './ProductDetailModal';
+import { EditNotePopupModal } from './EditNotePopupModal';
+import { AiAnalyzeShelfModal } from './AiAnalyzeShelfModal';
 
 interface ProductShelfModalProps {
   visible: boolean;
@@ -28,10 +32,12 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
   visible,
   onClose,
 }) => {
-  const { shelfProducts, addProductToShelf, removeProductFromShelf } = useApp();
+  const { shelfProducts, addProductToShelf, removeProductFromShelf, updateProductNote } = useApp();
   const [activeCategory, setActiveCategory] = useState<'all' | 'skincare' | 'sunscreen'>('all');
   const [isAddingProduct, setIsAddingProduct] = useState<boolean>(false);
-  const [analyzed, setAnalyzed] = useState<boolean>(false);
+  const [showAiAnalyzeShelf, setShowAiAnalyzeShelf] = useState<boolean>(false);
+  const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
+  const [noteEditProduct, setNoteEditProduct] = useState<ProductItem | null>(null);
 
   // New product inputs
   const [newTitle, setNewTitle] = useState<string>('');
@@ -86,63 +92,67 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
           title="Kệ mỹ phẩm của tôi"
           subtitle={`${shelfProducts.length} sản phẩm thực tế đang sử dụng`}
           onBack={onClose}
-          rightAction={
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-          }
         />
 
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {/* AI Compatibility Banner (Figma 37:3699) */}
+          {/* AI Compatibility Banner -> Opens AiAnalyzeShelfModal (Figma 37:3699) */}
           <View style={styles.aiCompatibilityCard}>
             <View style={styles.aiBadgeRow}>
               <View style={styles.aiSparkle}>
-                <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                <Ionicons name="sparkles" size={16} color={colors.text.white} />
               </View>
               <Text style={styles.aiCompatibilityTitle}>AI Phân tích xung đột tủ mỹ phẩm</Text>
             </View>
             <Text style={styles.aiCompatibilityDesc}>
-              {analyzed
-                ? `Đã kiểm tra ${shelfProducts.length} sản phẩm trong kệ: Không phát hiện xung đột nguy hiểm. Các hoạt chất BHA 2% và Niacinamide 10% tương thích tốt khi phân bổ tách biệt Sáng / Tối kèm Kem dưỡng B5+.`
-                : 'Kiểm tra độ tương thích giữa các sản phẩm trong kệ để tránh kết hợp các hoạt chất gây kích ứng da.'}
+              Gửi toàn bộ {shelfProducts.length} sản phẩm trên kệ lên AI để phát hiện trùng lặp công dụng, xung đột hoạt chất và gợi ý thứ tự thoa an toàn Sáng / Tối.
             </Text>
             <TouchableOpacity
               style={styles.analyzeBtn}
-              onPress={() => setAnalyzed(true)}
+              onPress={() => setShowAiAnalyzeShelf(true)}
               activeOpacity={0.8}
             >
-              <Ionicons name="shield-checkmark-outline" size={16} color="#0D9488" />
-              <Text style={styles.analyzeBtnText}>
-                {analyzed ? 'Độ tương thích kệ: 98% (An toàn EWG 1-2)' : 'Quét xung đột thành phần ngay'}
-              </Text>
+              <Ionicons name="shield-checkmark-outline" size={16} color={colors.teal} />
+              <Text style={styles.analyzeBtnText}>Phân tích toàn bộ kệ bằng AI →</Text>
             </TouchableOpacity>
           </View>
 
           {/* Category Tabs (Figma 37:3379) */}
           <View style={styles.categoryRow}>
             <TouchableOpacity
-              style={[styles.catPill, activeCategory === 'all' && styles.catPillActive]}
+              style={[styles.catPill, { flex: 1, alignItems: 'center' }, activeCategory === 'all' && styles.catPillActive]}
               onPress={() => setActiveCategory('all')}
             >
-              <Text style={[styles.catText, activeCategory === 'all' && styles.catTextActive]}>
+              <Text
+                style={[styles.catText, activeCategory === 'all' && styles.catTextActive]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+              >
                 Tất cả ({shelfProducts.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.catPill, activeCategory === 'skincare' && styles.catPillActive]}
+              style={[styles.catPill, { flex: 1, alignItems: 'center' }, activeCategory === 'skincare' && styles.catPillActive]}
               onPress={() => setActiveCategory('skincare')}
             >
-              <Text style={[styles.catText, activeCategory === 'skincare' && styles.catTextActive]}>
+              <Text
+                style={[styles.catText, activeCategory === 'skincare' && styles.catTextActive]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+              >
                 Chăm sóc da
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.catPill, activeCategory === 'sunscreen' && styles.catPillActive]}
+              style={[styles.catPill, { flex: 1, alignItems: 'center' }, activeCategory === 'sunscreen' && styles.catPillActive]}
               onPress={() => setActiveCategory('sunscreen')}
             >
               <Text
                 style={[styles.catText, activeCategory === 'sunscreen' && styles.catTextActive]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
               >
                 Chống nắng
               </Text>
@@ -152,7 +162,12 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
           {/* Product Cards Grid with Real Product Images (Figma 37:3379) */}
           <View style={styles.gridContainer}>
             {filteredProducts.map(prod => (
-              <View key={prod.id} style={styles.productCard}>
+              <TouchableOpacity
+                key={prod.id}
+                style={styles.productCard}
+                onPress={() => setSelectedProduct(prod)}
+                activeOpacity={0.85}
+              >
                 {/* Real Product Image Wrapper */}
                 <View style={styles.productImageHeader}>
                   <ProductImage
@@ -172,7 +187,7 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
                     onPress={() => removeProductFromShelf(prod.id)}
                     style={styles.deleteMini}
                   >
-                    <Ionicons name="trash-outline" size={15} color="#EF4444" />
+                    <Ionicons name="trash-outline" size={15} color={colors.status.error} />
                   </TouchableOpacity>
                 </View>
 
@@ -192,16 +207,45 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
                 <View style={styles.prodMetaRow}>
                   <Text style={styles.prodPrice}>{prod.price}</Text>
                   <View style={styles.ratingRow}>
-                    <Ionicons name="star" size={12} color="#F59E0B" />
+                    <Ionicons name="star" size={12} color={colors.status.warning} />
                     <Text style={styles.ratingText}>{prod.rating}</Text>
                   </View>
                 </View>
 
                 <View style={styles.expiryTag}>
                   <Ionicons name="time-outline" size={12} color={colors.text.subtle} />
-                  <Text style={styles.expiryText}>HSD mở nắp: còn {prod.expiryDays} ngày</Text>
+                  <Text style={styles.expiryText} numberOfLines={1}>
+                    HSD: còn {prod.expiryDays} ngày
+                  </Text>
                 </View>
-              </View>
+
+                <TouchableOpacity
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    marginTop: 6,
+                    paddingVertical: 4,
+                    paddingHorizontal: 8,
+                    borderRadius: borderRadius.md,
+                    backgroundColor: colors.softMint,
+                  }}
+                  onPress={() => setNoteEditProduct(prod)}
+                >
+                  <Ionicons name="create-outline" size={12} color={colors.teal} />
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '600',
+                      color: colors.teal,
+                      flex: 1,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {prod.note ? prod.note : 'Thêm ghi chú'}
+                  </Text>
+                </TouchableOpacity>
+              </TouchableOpacity>
             ))}
           </View>
 
@@ -265,6 +309,32 @@ export const ProductShelfModal: React.FC<ProductShelfModalProps> = ({
             </TouchableOpacity>
           )}
         </ScrollView>
+
+        {/* Product Detail Modal (Figma 37:3587) */}
+        <ProductDetailModal
+          visible={Boolean(selectedProduct)}
+          product={selectedProduct}
+          onClose={() => setSelectedProduct(null)}
+        />
+
+        {/* Quick Edit Note Popup (Figma 110:441) */}
+        <EditNotePopupModal
+          visible={Boolean(noteEditProduct)}
+          productName={noteEditProduct?.name || ''}
+          initialNote={noteEditProduct?.note}
+          onClose={() => setNoteEditProduct(null)}
+          onSave={note => {
+            if (noteEditProduct) {
+              updateProductNote(noteEditProduct.id, note);
+            }
+          }}
+        />
+
+        {/* AI Analyze Entire Shelf Modal (Figma 37:3699) */}
+        <AiAnalyzeShelfModal
+          visible={showAiAnalyzeShelf}
+          onClose={() => setShowAiAnalyzeShelf(false)}
+        />
       </ScreenContainer>
     </Modal>
   );
@@ -452,8 +522,11 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     borderTopWidth: 1,
     borderTopColor: colors.border.light,
+    overflow: 'hidden',
   },
   expiryText: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 10,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,

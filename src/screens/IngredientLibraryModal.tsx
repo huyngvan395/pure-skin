@@ -11,10 +11,12 @@ import {
   Image,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
 import { ProductImage } from '../components/common/ProductImage';
+import { ProductDetailModal } from './ProductDetailModal';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
@@ -22,7 +24,6 @@ import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
 import { Ingredient, ProductIngredientScanResult, ProductItem } from '../types';
 import { analyzeProductIngredientsWithAI } from '../services/aiService';
-import { SHELF_PRODUCTS } from '../constants/mockData';
 
 interface IngredientLibraryModalProps {
   visible: boolean;
@@ -35,18 +36,23 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
   onClose,
   initialTab = 'scanner',
 }) => {
-  const { ingredients, user, addProductToShelf } = useApp();
+  const { ingredients, user, addProductToShelf, catalogProducts, shelfProducts } = useApp();
   const [activeTab, setActiveTab] = useState<'scanner' | 'dictionary'>(initialTab);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedLetter, setSelectedLetter] = useState<string>('Tất cả');
   const [selectedIngredient, setSelectedIngredient] = useState<Ingredient | null>(null);
+  const [bookmarkedIngredientIds, setBookmarkedIngredientIds] = useState<string[]>([]);
+  const [showMatchingProducts, setShowMatchingProducts] = useState<boolean>(false);
+  const [selectedMatchedProduct, setSelectedMatchedProduct] = useState<ProductItem | null>(null);
 
   // AI Product Ingredient Scanner State
-  const [scanProdName, setScanProdName] = useState<string>(SHELF_PRODUCTS[0].name);
-  const [scanBrand, setScanBrand] = useState<string>(SHELF_PRODUCTS[0].brand);
-  const [rawInciInput, setRawInciInput] = useState<string>(SHELF_PRODUCTS[0].inciList || '');
+  const [scanProdName, setScanProdName] = useState<string>(catalogProducts[0]?.name || '');
+  const [scanBrand, setScanBrand] = useState<string>(catalogProducts[0]?.brand || '');
+  const [rawInciInput, setRawInciInput] = useState<string>(catalogProducts[0]?.inciList || '');
   const [capturedLabelImage, setCapturedLabelImage] = useState<string | null>(null);
   const [isAnalyzingInci, setIsAnalyzingInci] = useState<boolean>(false);
   const [inciResult, setInciResult] = useState<ProductIngredientScanResult | null>(null);
+  const [inciResultFilter, setInciResultFilter] = useState<'all' | 'safe' | 'caution'>('all');
   const [savedToShelfToast, setSavedToShelfToast] = useState<boolean>(false);
 
   useEffect(() => {
@@ -57,11 +63,11 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
 
   // Run initial product scan on first load so the user immediately sees a complete example
   useEffect(() => {
-    if (visible && !inciResult) {
+    if (visible && !inciResult && catalogProducts[0]) {
       handleAnalyzeInci(
-        SHELF_PRODUCTS[0].name,
-        SHELF_PRODUCTS[0].brand,
-        SHELF_PRODUCTS[0].inciList || ''
+        catalogProducts[0].name,
+        catalogProducts[0].brand,
+        catalogProducts[0].inciList || ''
       );
     }
   }, [visible]);
@@ -170,12 +176,23 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
     setSavedToShelfToast(true);
   };
 
-  const filteredIngredients = ingredients.filter(
-    ing =>
-      ing.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ing.vietnameseName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      ing.benefits.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredIngredients = ingredients.filter(ing => {
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      ing.name.toLowerCase().includes(q) ||
+      ing.vietnameseName.toLowerCase().includes(q) ||
+      ing.benefits.toLowerCase().includes(q);
+    if (selectedLetter === 'Tất cả') return matchesSearch;
+    const upperName = ing.name.trim().toUpperCase();
+    const parenMatch = upperName.match(/\(([A-Z])/);
+    const words = upperName.split(/\s+/);
+    const matchesLetter =
+      upperName.startsWith(selectedLetter) ||
+      (parenMatch && parenMatch[1] === selectedLetter) ||
+      words.some(w => w.startsWith(selectedLetter));
+    return matchesSearch && matchesLetter;
+  });
 
   const getEwgBadge = (rating?: string) => {
     switch (rating) {
@@ -193,108 +210,523 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
     }
   };
 
+  const toggleIngredientBookmark = (id: string) => {
+    setBookmarkedIngredientIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const getIngredientDetailMeta = (ing: Ingredient) => {
+    const lower = ing.name.toLowerCase();
+    const shortName = ing.name.split(' (')[0].trim();
+
+    if (lower.includes('niacinamide')) {
+      return {
+        shortName,
+        primaryTag: 'Làm sáng da',
+        concentrationRange: '2% – 10%',
+        concentrationPercent: 68,
+        concentrationLevel: 'Dịu nhẹ (Người mới)',
+        benefitItems: [
+          {
+            title: 'Làm sáng tông da',
+            desc: 'Giảm thâm nám và đều màu da cho làn da rạng rỡ.',
+          },
+          {
+            title: 'Se khít lỗ chân lông',
+            desc: 'Giúp se khít và giảm sự xuất hiện của lỗ chân lông to.',
+          },
+          {
+            title: 'Tăng cường hàng rào da',
+            desc: 'Cải thiện chức năng hàng rào da và giảm mất nước.',
+          },
+          {
+            title: 'Đặc tính chống lão hóa',
+            desc: 'Làm mờ nếp nhăn li ti đồng thời cải thiện độ đàn hồi da.',
+          },
+          {
+            title: 'Điều tiết dầu',
+            desc: 'Cân bằng tiết bã nhờn cho làn da khỏe, bớt dầu.',
+          },
+        ],
+        sideEffects: [
+          {
+            title: 'Kích ứng nhẹ',
+            desc: 'Một số người có thể bị đỏ hoặc châm chích tạm thời, đặc biệt khi mới bắt đầu.',
+          },
+          {
+            title: 'Phản ứng dị ứng hiếm gặp',
+            desc: 'Rất ít người có thể bị viêm da tiếp xúc hoặc dị ứng.',
+          },
+        ],
+        sideEffectNote:
+          'Nhìn chung dung nạp tốt với hầu hết loại da. Hãy bắt đầu với nồng độ thấp (2% - 5%).',
+        compatibilityNote:
+          'Niacinamide rất linh hoạt và tương thích với hầu hết hoạt chất dưỡng da.',
+        frequency: 'Hai lần mỗi ngày',
+        bestTime: 'Sáng & Tối',
+        skinTypes: 'Mọi loại da',
+      };
+    }
+
+    const benefitParts = ing.benefits
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    const benefitItems =
+      benefitParts.length > 0
+        ? benefitParts.map(part => ({
+            title: part.charAt(0).toUpperCase() + part.slice(1),
+            desc: `Hỗ trợ ${part.toLowerCase()} hiệu quả và an toàn theo cơ chế da liễu.`,
+          }))
+        : [{ title: 'Chăm sóc chuyên sâu', desc: ing.benefits }];
+
+    let primaryTag = 'Phục hồi & Dưỡng da';
+    let concentrationRange = '2% – 10%';
+    let concentrationPercent = 65;
+    let concentrationLevel = 'Dịu nhẹ (Người mới)';
+    let frequency = 'Hai lần mỗi ngày';
+    let bestTime = 'Sáng & Tối';
+    let skinTypes = 'Mọi loại da';
+
+    if (lower.includes('retinol')) {
+      primaryTag = 'Chống lão hóa';
+      concentrationRange = '0.25% – 0.5%';
+      concentrationPercent = 38;
+      concentrationLevel = 'Bắt đầu chậm (2 lần/tuần)';
+      frequency = '2-3 lần / tuần';
+      bestTime = 'Buổi tối';
+      skinTypes = 'Da lão hóa, da mụn';
+    } else if (lower.includes('bha') || lower.includes('salicylic')) {
+      primaryTag = 'Làm sạch lỗ chân lông';
+      concentrationRange = '0.5% – 2%';
+      concentrationPercent = 52;
+      concentrationLevel = 'Trung bình (Tăng dần tần suất)';
+      frequency = '2-3 lần / tuần';
+      bestTime = 'Buổi tối';
+      skinTypes = 'Da dầu, da hỗn hợp, mụn';
+    } else if (lower.includes('aha') || lower.includes('alpha hydroxy')) {
+      primaryTag = 'Tẩy tế bào chết';
+      concentrationRange = '5% – 10%';
+      concentrationPercent = 55;
+      concentrationLevel = 'Bắt đầu nồng độ 5%';
+      frequency = '2-3 lần / tuần';
+      bestTime = 'Buổi tối';
+      skinTypes = 'Da xỉn màu, da thường';
+    } else if (lower.includes('vitamin c') || lower.includes('ascorbic')) {
+      primaryTag = 'Chống oxy hóa';
+      concentrationRange = '10% – 15%';
+      concentrationPercent = 64;
+      concentrationLevel = 'Dịu nhẹ đến Trung bình';
+      frequency = 'Một lần mỗi ngày';
+      bestTime = 'Buổi sáng';
+      skinTypes = 'Da thâm nám, xỉn màu';
+    } else if (lower.includes('hyaluronic')) {
+      primaryTag = 'Cấp ẩm sâu';
+      concentrationRange = '1% – 2%';
+      concentrationPercent = 72;
+      concentrationLevel = 'Rất dịu nhẹ (Mọi loại da)';
+      frequency = 'Hai lần mỗi ngày';
+      bestTime = 'Sáng & Tối';
+      skinTypes = 'Mọi loại da, da thiếu nước';
+    } else if (lower.includes('panthenol') || lower.includes('b5')) {
+      primaryTag = 'Làm dịu phục hồi';
+      concentrationRange = '2% – 5%';
+      concentrationPercent = 76;
+      concentrationLevel = 'Rất dịu nhẹ (Da nhạy cảm)';
+      frequency = 'Hai lần mỗi ngày';
+      bestTime = 'Sáng & Tối';
+      skinTypes = 'Da nhạy cảm, da tổn thương';
+    } else if (lower.includes('azelaic')) {
+      primaryTag = 'Giảm mụn & Mờ thâm';
+      concentrationRange = '10% – 15%';
+      concentrationPercent = 58;
+      concentrationLevel = 'Dịu nhẹ (Da mụn nhạy cảm)';
+      frequency = '1-2 lần / ngày';
+      bestTime = 'Sáng hoặc Tối';
+      skinTypes = 'Da mụn, da ửng đỏ';
+    } else if (lower.includes('argan')) {
+      primaryTag = 'Khóa ẩm tự nhiên';
+      concentrationRange = '100% nguyên chất';
+      concentrationPercent = 80;
+      concentrationLevel = 'Dịu nhẹ (2-3 giọt)';
+      frequency = 'Một lần mỗi ngày';
+      bestTime = 'Buổi tối';
+      skinTypes = 'Da khô, da thường';
+    }
+
+    return {
+      shortName,
+      primaryTag,
+      concentrationRange,
+      concentrationPercent,
+      concentrationLevel,
+      benefitItems,
+      sideEffects: [
+        {
+          title: 'Kích ứng nhẹ',
+          desc:
+            ing.ewgRating === 'caution'
+              ? 'Có thể gây châm chích, khô bong nhẹ trong 1-2 tuần đầu làm quen hoạt chất.'
+              : 'Một số người có thể bị đỏ hoặc châm chích tạm thời, đặc biệt khi mới bắt đầu.',
+        },
+        {
+          title: 'Phản ứng dị ứng hiếm gặp',
+          desc: 'Rất ít người có thể bị viêm da tiếp xúc hoặc dị ứng. Nên thử trên vùng da nhỏ trước.',
+        },
+      ],
+      sideEffectNote:
+        ing.ewgRating === 'caution'
+          ? 'Bắt đầu với nồng độ thấp và luôn kết hợp kem dưỡng phục hồi + chống nắng ban ngày.'
+          : 'Nhìn chung dung nạp tốt với hầu hết loại da. Hãy bắt đầu với nồng độ thấp.',
+      compatibilityNote:
+        ing.conflicts.length === 0
+          ? `${shortName} rất linh hoạt và tương thích với hầu hết hoạt chất dưỡng da.`
+          : `Nên tách buổi Sáng/Tối hoặc dùng cách ngày với nhóm hoạt chất dễ gây kích ứng chéo.`,
+      frequency,
+      bestTime,
+      skinTypes,
+    };
+  };
+
+  const getMatchingProductsForIngredient = (ing: Ingredient): ProductItem[] => {
+    const pool = [...catalogProducts];
+    shelfProducts.forEach(sp => {
+      if (!pool.some(p => p.id === sp.id || p.name === sp.name)) {
+        pool.push(sp);
+      }
+    });
+    const keywords = [
+      ing.name.split(' (')[0].toLowerCase().trim(),
+      ing.vietnameseName.toLowerCase().trim(),
+    ].filter(k => k.length >= 3);
+
+    if (ing.name.toLowerCase().includes('bha') || ing.name.toLowerCase().includes('salicylic')) {
+      keywords.push('bha', 'salicylic');
+    }
+    if (ing.name.toLowerCase().includes('panthenol') || ing.name.toLowerCase().includes('b5')) {
+      keywords.push('panthenol', 'b5');
+    }
+    if (ing.name.toLowerCase().includes('hyaluronic')) {
+      keywords.push('hyaluronic', 'hyaluronate');
+    }
+
+    const matched = pool.filter(prod => {
+      const hay = `${prod.name} ${prod.inciList || ''} ${(prod.activeIngredients || []).join(' ')}`.toLowerCase();
+      return keywords.some(kw => hay.includes(kw));
+    });
+
+    return matched.length > 0 ? matched : pool.slice(0, 4);
+  };
+
   const renderDetail = (ing: Ingredient) => {
     const badge = getEwgBadge(ing.ewgRating);
+    const meta = getIngredientDetailMeta(ing);
+    const matchedProducts = getMatchingProductsForIngredient(ing);
+
     return (
-      <ScrollView contentContainerStyle={styles.detailScroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.detailHero}>
-          <View style={[styles.ewgPill, { backgroundColor: badge.bg }]}>
-            <Text style={[styles.ewgText, { color: badge.text }]}>{badge.label}</Text>
-          </View>
-          <Text style={styles.detailTitle}>{ing.name}</Text>
-          <Text style={styles.detailSub}>
-            {ing.vietnameseName} · pH {ing.phRange}
-          </Text>
-        </View>
-
-        <View style={styles.infoCard}>
-          <View style={styles.cardHeaderRow}>
-            <Ionicons name="sparkles" size={18} color={colors.primary} />
-            <Text style={styles.cardHeaderTitle}>Công dụng chính</Text>
-          </View>
-          <Text style={styles.cardBodyText}>{ing.benefits}</Text>
-        </View>
-
-        <View style={styles.infoCard}>
-          <View style={styles.cardHeaderRow}>
-            <Ionicons name="flask-outline" size={18} color={colors.primary} />
-            <Text style={styles.cardHeaderTitle}>Cơ chế hoạt động sinh học</Text>
-          </View>
-          <Text style={styles.cardBodyText}>{ing.description}</Text>
-        </View>
-
-        <View style={styles.infoCard}>
-          <View style={styles.cardHeaderRow}>
-            <Ionicons name="time-outline" size={18} color={colors.primary} />
-            <Text style={styles.cardHeaderTitle}>Hướng dẫn sử dụng & Tần suất</Text>
-          </View>
-          <Text style={styles.cardBodyText}>{ing.howToUse}</Text>
-        </View>
-
-        {ing.synergy.length > 0 && (
-          <View style={[styles.infoCard, { backgroundColor: '#F0FDF9', borderColor: '#CCFBF1' }]}>
-            <View style={styles.cardHeaderRow}>
-              <Ionicons name="link-outline" size={18} color="#0D9488" />
-              <Text style={[styles.cardHeaderTitle, { color: '#0D9488' }]}>
-                Cặp đôi hoàn hảo (Nên kết hợp)
-              </Text>
+      <View style={styles.detailContainer}>
+        <ScrollView contentContainerStyle={styles.detailScroll} showsVerticalScrollIndicator={false}>
+          {/* Hero Mint Gradient (Synced with Figma 37:2808) */}
+          <LinearGradient
+            colors={['rgba(85, 219, 186, 0.16)', '#FFFFFF']}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={styles.detailHeroGradient}
+          >
+            <Text style={styles.detailHeroTitle}>{ing.name}</Text>
+            <Text style={styles.detailHeroSub}>{ing.vietnameseName}</Text>
+            <View style={styles.detailHeroBadgesRow}>
+              <View style={[styles.detailHeroBadge, { backgroundColor: badge.bg }]}>
+                <Ionicons name="shield-checkmark-outline" size={13} color={badge.text} />
+                <Text style={[styles.detailHeroBadgeText, { color: badge.text }]}>
+                  {badge.label}
+                </Text>
+              </View>
+              <View style={[styles.detailHeroBadge, { backgroundColor: 'rgba(255, 206, 206, 0.45)' }]}>
+                <Ionicons name="sparkles" size={12} color="#DB2777" />
+                <Text style={[styles.detailHeroBadgeText, { color: '#DB2777' }]}>
+                  {meta.primaryTag}
+                </Text>
+              </View>
             </View>
-            <View style={styles.tagFlexRow}>
-              {ing.synergy.map((syn, idx) => (
-                <View key={idx} style={styles.synergyTag}>
-                  <Text style={styles.synergyTagText}>+ {syn}</Text>
+          </LinearGradient>
+
+          <View style={styles.detailCardsWrap}>
+            {/* Card 1: Tổng quan + Thanh Nồng độ khuyến nghị + Khoảng pH */}
+            <View style={styles.detailCard}>
+              <View style={styles.detailCardHead}>
+                <View style={styles.detailCardIconMint}>
+                  <Ionicons name="book-outline" size={18} color={colors.teal} />
                 </View>
-              ))}
-            </View>
-          </View>
-        )}
+                <Text style={styles.detailCardTitle}>Tổng quan</Text>
+              </View>
 
-        {ing.conflicts.length > 0 && (
-          <View style={[styles.infoCard, { backgroundColor: '#FEF2F2', borderColor: '#FEE2E2' }]}>
-            <View style={styles.cardHeaderRow}>
-              <Ionicons name="alert-circle-outline" size={18} color="#EF4444" />
-              <Text style={[styles.cardHeaderTitle, { color: '#EF4444' }]}>
-                Lưu ý xung đột (Tránh dùng chung)
-              </Text>
-            </View>
-            <View style={styles.tagFlexRow}>
-              {ing.conflicts.map((conf, idx) => (
-                <View key={idx} style={styles.conflictTag}>
-                  <Text style={styles.conflictTagText}>✕ {conf}</Text>
+              <Text style={styles.detailBodyText}>{ing.description}</Text>
+
+              <View style={styles.detailDivider} />
+
+              {/* Recommended Concentration Bar */}
+              <View style={styles.concentrationBox}>
+                <View style={styles.concentrationHeaderRow}>
+                  <Text style={styles.concentrationLabel}>Nồng độ khuyến nghị</Text>
+                  <Text style={styles.concentrationValue}>{meta.concentrationRange}</Text>
                 </View>
-              ))}
-            </View>
-          </View>
-        )}
+                <View style={styles.concentrationTrack}>
+                  <View
+                    style={[
+                      styles.concentrationFill,
+                      { width: `${meta.concentrationPercent}%` },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.concentrationHint}>{meta.concentrationLevel}</Text>
+              </View>
 
-        <TouchableOpacity
-          style={styles.backToListBtn}
-          onPress={() => setSelectedIngredient(null)}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="arrow-back" size={18} color={colors.text.secondary} />
-          <Text style={styles.backToListText}>Quay lại danh sách thành phần</Text>
-        </TouchableOpacity>
-      </ScrollView>
+              <View style={styles.overviewMetaGrid}>
+                <View style={styles.overviewMetaCol}>
+                  <Text style={styles.overviewMetaLabel}>Nồng độ</Text>
+                  <Text style={styles.overviewMetaVal}>{meta.concentrationRange}</Text>
+                </View>
+                <View style={styles.overviewMetaCol}>
+                  <Text style={styles.overviewMetaLabel}>Khoảng pH</Text>
+                  <Text style={styles.overviewMetaVal}>{ing.phRange}</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Card 2: Lợi ích */}
+            <View style={styles.detailCard}>
+              <View style={styles.detailCardHead}>
+                <View style={styles.detailCardIconMint}>
+                  <Ionicons name="heart" size={17} color={colors.primary} />
+                </View>
+                <Text style={styles.detailCardTitle}>Lợi ích</Text>
+              </View>
+
+              <View style={styles.bulletList}>
+                {meta.benefitItems.map((item, idx) => (
+                  <View key={idx} style={styles.bulletRow}>
+                    <View style={styles.checkCircleMint}>
+                      <Ionicons name="checkmark" size={13} color={colors.teal} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.bulletTitle}>{item.title}</Text>
+                      <Text style={styles.bulletDesc}>{item.desc}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            {/* Card 3: Tác dụng phụ */}
+            <View style={styles.detailCard}>
+              <View style={styles.detailCardHead}>
+                <View style={styles.detailCardIconRose}>
+                  <Ionicons name="warning" size={17} color="#E11D48" />
+                </View>
+                <Text style={styles.detailCardTitle}>Tác dụng phụ</Text>
+              </View>
+
+              <View style={styles.bulletList}>
+                {meta.sideEffects.map((item, idx) => (
+                  <View key={idx} style={styles.bulletRow}>
+                    <View style={styles.infoCircleRose}>
+                      <Ionicons name="information" size={13} color="#E11D48" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.bulletTitle}>{item.title}</Text>
+                      <Text style={styles.bulletDesc}>{item.desc}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+
+              <View style={styles.detailDivider} />
+
+              <View style={styles.detailSoftNoteBox}>
+                <Ionicons name="bulb-outline" size={16} color={colors.teal} style={{ marginTop: 1 }} />
+                <Text style={styles.detailSoftNoteText}>{meta.sideEffectNote}</Text>
+              </View>
+            </View>
+
+            {/* Card 4: Tương thích */}
+            <View style={styles.detailCard}>
+              <View style={styles.detailCardHead}>
+                <View style={styles.detailCardIconMint}>
+                  <Ionicons name="layers-outline" size={18} color={colors.teal} />
+                </View>
+                <Text style={styles.detailCardTitle}>Tương thích</Text>
+              </View>
+
+              <View style={styles.compatSubHead}>
+                <Ionicons name="thumbs-up" size={13} color={colors.teal} />
+                <Text style={styles.compatSubTitle}>Kết hợp tốt với</Text>
+              </View>
+              <View style={styles.compatTagWrap}>
+                {ing.synergy.map((syn, idx) => (
+                  <View key={idx} style={styles.compatMintTag}>
+                    <Text style={styles.compatMintTagText}>{syn}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <View style={[styles.compatSubHead, { marginTop: 16 }]}>
+                <Ionicons name="ban-outline" size={14} color="#E11D48" />
+                <Text style={styles.compatSubTitle}>Tránh kết hợp với</Text>
+              </View>
+              <View style={styles.compatTagWrap}>
+                {ing.conflicts.length > 0 ? (
+                  ing.conflicts.map((conf, idx) => (
+                    <View key={idx} style={styles.compatRoseTag}>
+                      <Text style={styles.compatRoseTagText}>{conf}</Text>
+                    </View>
+                  ))
+                ) : (
+                  <View style={styles.compatRoseTag}>
+                    <Text style={styles.compatRoseTagText}>Chưa ghi nhận</Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={[styles.detailSoftNoteBox, { marginTop: 16 }]}>
+                <Ionicons name="checkmark-circle" size={16} color={colors.teal} style={{ marginTop: 1 }} />
+                <Text style={styles.detailSoftNoteText}>{meta.compatibilityNote}</Text>
+              </View>
+            </View>
+
+            {/* Card 5: Cách dùng khuyến nghị */}
+            <LinearGradient
+              colors={['rgba(85, 219, 186, 0.14)', '#FFFFFF']}
+              start={{ x: 0.1, y: 0 }}
+              end={{ x: 0.9, y: 1 }}
+              style={styles.recommendedUsageCard}
+            >
+              <View style={styles.recommendedStarCircle}>
+                <Ionicons name="star" size={26} color={colors.primary} />
+              </View>
+              <Text style={styles.recommendedUsageTitle}>Cách dùng khuyến nghị</Text>
+              <Text style={styles.recommendedUsageSub}>Để có kết quả tối ưu</Text>
+
+              <View style={styles.usageRowsWrap}>
+                <View style={styles.usageRowItem}>
+                  <Text style={styles.usageRowLabel}>Tần suất</Text>
+                  <Text style={styles.usageRowValue}>{meta.frequency}</Text>
+                </View>
+                <View style={styles.usageRowItem}>
+                  <Text style={styles.usageRowLabel}>Thời điểm tốt nhất</Text>
+                  <Text style={styles.usageRowValue}>{meta.bestTime}</Text>
+                </View>
+                <View style={styles.usageRowItem}>
+                  <Text style={styles.usageRowLabel}>Loại da phù hợp</Text>
+                  <Text style={styles.usageRowValue}>{meta.skinTypes}</Text>
+                </View>
+              </View>
+            </LinearGradient>
+
+            {/* Matching products preview when user clicks CTA */}
+            {showMatchingProducts && (
+              <View style={styles.detailCard}>
+                <View style={styles.matchingProductsHead}>
+                  <Text style={styles.detailCardTitle}>
+                    Sản phẩm chứa {meta.shortName} ({matchedProducts.length})
+                  </Text>
+                  <TouchableOpacity onPress={() => setShowMatchingProducts(false)}>
+                    <Ionicons name="close-circle" size={20} color={colors.text.light} />
+                  </TouchableOpacity>
+                </View>
+                <View style={{ gap: 10, marginTop: 10 }}>
+                  {matchedProducts.map(prod => (
+                    <TouchableOpacity
+                      key={prod.id}
+                      style={styles.matchedProdRow}
+                      onPress={() => setSelectedMatchedProduct(prod)}
+                      activeOpacity={0.8}
+                    >
+                      <ProductImage
+                        imageUri={prod.image}
+                        productName={prod.name}
+                        brand={prod.brand}
+                        category={prod.category}
+                        width={48}
+                        height={48}
+                        borderRadius={10}
+                      />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.matchedProdBrand} numberOfLines={1}>
+                          {prod.brand}
+                        </Text>
+                        <Text style={styles.matchedProdName} numberOfLines={1}>
+                          {prod.name}
+                        </Text>
+                        <Text style={styles.matchedProdPrice}>{prod.price}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={16} color={colors.teal} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* Sticky Mint Primary CTA Footer (Synced with Figma 37:2808) */}
+        <View style={styles.detailFooterBar}>
+          <TouchableOpacity
+            style={styles.detailPrimaryCta}
+            onPress={() => setShowMatchingProducts(true)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="flask-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.detailPrimaryCtaText} numberOfLines={1}>
+              Tìm sản phẩm chứa {meta.shortName}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
     );
   };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
+      <ScreenContainer
+        edges={['top', 'bottom']}
+        backgroundColor={selectedIngredient ? '#F8FAFC' : colors.background.white}
+      >
         <Header
-          title={
+          title={selectedIngredient ? 'Thành phần' : 'Thư viện thành phần'}
+          onBack={
             selectedIngredient
-              ? selectedIngredient.name
-              : activeTab === 'scanner'
-              ? 'Quét thành phần sản phẩm (INCI)'
-              : 'Từ điển hoạt chất'
+              ? () => {
+                  setShowMatchingProducts(false);
+                  setSelectedIngredient(null);
+                }
+              : onClose
           }
-          onBack={selectedIngredient ? () => setSelectedIngredient(null) : onClose}
           rightAction={
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
+            selectedIngredient ? (
+              <TouchableOpacity
+                style={styles.headerBookmarkBtn}
+                onPress={() => toggleIngredientBookmark(selectedIngredient.id)}
+                activeOpacity={0.75}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons
+                  name={
+                    bookmarkedIngredientIds.includes(selectedIngredient.id)
+                      ? 'bookmark'
+                      : 'bookmark-outline'
+                  }
+                  size={20}
+                  color={
+                    bookmarkedIngredientIds.includes(selectedIngredient.id)
+                      ? colors.teal
+                      : colors.text.primary
+                  }
+                />
+              </TouchableOpacity>
+            ) : undefined
           }
         />
 
@@ -316,8 +748,11 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                 />
                 <Text
                   style={[styles.modeTabText, activeTab === 'scanner' && styles.modeTabTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
                 >
-                  Quét nhãn sản phẩm AI
+                  Quét nhãn AI
                 </Text>
               </TouchableOpacity>
 
@@ -336,8 +771,11 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                     styles.modeTabText,
                     activeTab === 'dictionary' && styles.modeTabTextActive,
                   ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
                 >
-                  Từ điển hoạt chất ({ingredients.length})
+                  Từ điển ({ingredients.length})
                 </Text>
               </TouchableOpacity>
             </View>
@@ -369,8 +807,15 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                       onPress={handleCameraScanLabel}
                       activeOpacity={0.85}
                     >
-                      <Ionicons name="camera" size={18} color="#FFFFFF" />
-                      <Text style={styles.cameraScanBtnText}>Chụp nhãn thành phần</Text>
+                      <Ionicons name="camera" size={17} color="#FFFFFF" />
+                      <Text
+                        style={styles.cameraScanBtnText}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
+                      >
+                        Chụp nhãn
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -378,8 +823,15 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                       onPress={handleGalleryScanLabel}
                       activeOpacity={0.85}
                     >
-                      <Ionicons name="image-outline" size={18} color="#0D9488" />
-                      <Text style={styles.galleryScanBtnText}>Tải ảnh bao bì</Text>
+                      <Ionicons name="image-outline" size={17} color="#0D9488" />
+                      <Text
+                        style={styles.galleryScanBtnText}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
+                      >
+                        Tải ảnh
+                      </Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -393,7 +845,7 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.sampleProductsScroll}
                 >
-                  {SHELF_PRODUCTS.map(prod => {
+                  {catalogProducts.map(prod => {
                     const isSelected = scanProdName === prod.name;
                     return (
                       <TouchableOpacity
@@ -563,12 +1015,52 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                       </TouchableOpacity>
                     </View>
 
-                    {/* Detailed Ingredient-by-Ingredient Breakdown */}
+                    {/* Detailed Ingredient-by-Ingredient Breakdown + 3 Filter Pills (Figma 37:3198) */}
                     <Text style={styles.breakdownHeading}>
                       Chi tiết từng thành phần ({inciResult.parsedIngredients.length} chất):
                     </Text>
 
-                    {inciResult.parsedIngredients.map((item, idx) => {
+                    <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                      {(
+                        [
+                          { id: 'all', label: 'Tất cả' },
+                          { id: 'safe', label: 'An toàn' },
+                          { id: 'caution', label: 'Thận trọng' },
+                        ] as const
+                      ).map(pill => {
+                        const active = inciResultFilter === pill.id;
+                        return (
+                          <TouchableOpacity
+                            key={pill.id}
+                            onPress={() => setInciResultFilter(pill.id)}
+                            style={{
+                              paddingHorizontal: 14,
+                              paddingVertical: 7,
+                              borderRadius: 999,
+                              backgroundColor: active ? colors.primary : '#F3F4F6',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 12.5,
+                                fontWeight: active ? '700' : '500',
+                                color: active ? '#FFFFFF' : '#4B5563',
+                              }}
+                            >
+                              {pill.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    {inciResult.parsedIngredients
+                      .filter(item => {
+                        if (inciResultFilter === 'all') return true;
+                        if (inciResultFilter === 'safe') return item.rating === 'safe';
+                        return item.rating === 'caution' || item.rating === 'warning';
+                      })
+                      .map((item, idx) => {
                       const badge = getEwgBadge(item.rating);
                       return (
                         <View key={idx} style={styles.parsedItemCard}>
@@ -593,7 +1085,7 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                 )}
               </ScrollView>
             ) : (
-              <>
+              <View style={styles.dictionaryWrap}>
                 {/* Search Bar */}
                 <View style={styles.searchBar}>
                   <Ionicons name="search" size={18} color={colors.text.light} />
@@ -611,51 +1103,107 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                   )}
                 </View>
 
+                {/* Compact horizontal alphabet filter (Synced with Figma 37:2597 & 110:211) */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.alphabetContent}
+                  style={styles.alphabetScroll}
+                >
+                  {['Tất cả', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')].map(letter => (
+                    <TouchableOpacity
+                      key={letter}
+                      onPress={() => setSelectedLetter(letter)}
+                      style={[
+                        styles.alphabetChip,
+                        selectedLetter === letter && styles.alphabetChipActive,
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.alphabetChipText,
+                          selectedLetter === letter && styles.alphabetChipTextActive,
+                        ]}
+                      >
+                        {letter}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+
                 {/* Dictionary List */}
                 <ScrollView
                   contentContainerStyle={styles.listContent}
                   showsVerticalScrollIndicator={false}
                 >
-                  {filteredIngredients.map(ing => {
-                    const badge = getEwgBadge(ing.ewgRating);
-                    return (
+                  {filteredIngredients.length === 0 ? (
+                    <View style={styles.emptyDictCard}>
+                      <Ionicons name="search-outline" size={28} color={colors.text.light} />
+                      <Text style={styles.emptyDictTitle}>
+                        Không tìm thấy hoạt chất phù hợp
+                      </Text>
+                      <Text style={styles.emptyDictSub}>
+                        Thử chọn chữ cái khác hoặc xem toàn bộ {ingredients.length} hoạt chất.
+                      </Text>
                       <TouchableOpacity
-                        key={ing.id}
-                        style={styles.ingredientCard}
-                        onPress={() => setSelectedIngredient(ing)}
-                        activeOpacity={0.7}
+                        style={styles.resetFilterBtn}
+                        onPress={() => {
+                          setSelectedLetter('Tất cả');
+                          setSearchQuery('');
+                        }}
                       >
-                        <View style={styles.cardTopRow}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.ingNameText}>{ing.name}</Text>
-                            <Text style={styles.ingViText}>{ing.vietnameseName}</Text>
-                          </View>
-                          <View style={[styles.ewgPill, { backgroundColor: badge.bg }]}>
-                            <Text style={[styles.ewgText, { color: badge.text }]}>
-                              {badge.label}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <Text style={styles.ingBenefitsShort} numberOfLines={2}>
-                          {ing.benefits}
-                        </Text>
-
-                        <View style={styles.cardFooter}>
-                          <Text style={styles.phText}>Độ pH: {ing.phRange}</Text>
-                          <View style={styles.arrowRow}>
-                            <Text style={styles.viewDetailText}>Chi tiết</Text>
-                            <Ionicons name="chevron-forward" size={14} color={colors.primary} />
-                          </View>
-                        </View>
+                        <Text style={styles.resetFilterText}>Xem tất cả</Text>
                       </TouchableOpacity>
-                    );
-                  })}
+                    </View>
+                  ) : (
+                    filteredIngredients.map(ing => {
+                      const badge = getEwgBadge(ing.ewgRating);
+                      return (
+                        <TouchableOpacity
+                          key={ing.id}
+                          style={styles.ingredientCard}
+                          onPress={() => setSelectedIngredient(ing)}
+                          activeOpacity={0.75}
+                        >
+                          <View style={styles.cardTopRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.ingNameText}>{ing.name}</Text>
+                              <Text style={styles.ingViText}>{ing.vietnameseName}</Text>
+                            </View>
+                            <View style={[styles.ewgPill, { backgroundColor: badge.bg }]}>
+                              <Text style={[styles.ewgText, { color: badge.text }]}>
+                                {badge.label}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <Text style={styles.ingBenefitsShort} numberOfLines={2}>
+                            {ing.benefits}
+                          </Text>
+
+                          <View style={styles.cardFooter}>
+                            <Text style={styles.phText}>Độ pH: {ing.phRange}</Text>
+                            <View style={styles.arrowRow}>
+                              <Text style={styles.viewDetailText}>Chi tiết</Text>
+                              <Ionicons name="chevron-forward" size={14} color={colors.teal} />
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
                 </ScrollView>
-              </>
+              </View>
             )}
           </View>
         )}
+
+        <ProductDetailModal
+          visible={Boolean(selectedMatchedProduct)}
+          product={selectedMatchedProduct}
+          onClose={() => setSelectedMatchedProduct(null)}
+        />
       </ScreenContainer>
     </Modal>
   );
@@ -742,11 +1290,13 @@ const styles = StyleSheet.create({
   },
   cameraScanBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     backgroundColor: colors.primary,
+    paddingHorizontal: 10,
     paddingVertical: 10,
     borderRadius: borderRadius.md,
   },
@@ -754,9 +1304,11 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs,
     fontFamily: typography.fontFamily.bold,
     color: '#FFFFFF',
+    flexShrink: 1,
   },
   galleryScanBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -764,6 +1316,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.white,
     borderWidth: 1,
     borderColor: '#0D9488',
+    paddingHorizontal: 10,
     paddingVertical: 10,
     borderRadius: borderRadius.md,
   },
@@ -771,6 +1324,7 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs,
     fontFamily: typography.fontFamily.bold,
     color: '#0D9488',
+    flexShrink: 1,
   },
   sectionLabel: {
     fontSize: typography.size.xs,
@@ -983,15 +1537,54 @@ const styles = StyleSheet.create({
     color: colors.text.subtle,
     lineHeight: 16,
   },
+  dictionaryWrap: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    paddingTop: 12,
+  },
+  alphabetScroll: {
+    flexGrow: 0,
+    marginBottom: 12,
+  },
+  alphabetContent: {
+    paddingHorizontal: spacing.screenPadding,
+    gap: 6,
+  },
+  alphabetChip: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alphabetChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  alphabetChipText: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.medium,
+    color: '#64748B',
+  },
+  alphabetChipTextActive: {
+    color: '#FFFFFF',
+    fontFamily: typography.fontFamily.bold,
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background.subtle,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     borderRadius: borderRadius.full,
     paddingHorizontal: 14,
     height: 44,
     marginHorizontal: spacing.screenPadding,
-    marginBottom: spacing.md,
+    marginBottom: 10,
   },
   searchInput: {
     flex: 1,
@@ -1002,12 +1595,51 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: spacing.screenPadding,
     paddingBottom: 40,
-    gap: spacing.sm,
+    gap: 10,
+  },
+  emptyDictCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    padding: 24,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyDictTitle: {
+    fontSize: 14.5,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.text.primary,
+    marginTop: 4,
+  },
+  emptyDictSub: {
+    fontSize: 12.5,
+    color: colors.text.subtle,
+    textAlign: 'center',
+  },
+  resetFilterBtn: {
+    marginTop: 8,
+    backgroundColor: colors.softMint,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 99,
+  },
+  resetFilterText: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.teal,
   },
   ingredientCard: {
-    backgroundColor: colors.background.subtle,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -1063,52 +1695,399 @@ const styles = StyleSheet.create({
   viewDetailText: {
     fontSize: typography.size.xs,
     fontFamily: typography.fontFamily.bold,
-    color: colors.primary,
+    color: colors.teal,
+  },
+  headerBookmarkBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailContainer: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
   },
   detailScroll: {
-    padding: spacing.screenPadding,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
-  detailHero: {
-    marginBottom: spacing.lg,
+  detailHeroGradient: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 24,
+    paddingBottom: 24,
+    alignItems: 'center',
   },
-  detailTitle: {
-    fontSize: typography.size.xxl,
+  detailHeroTitle: {
+    fontSize: 26,
+    lineHeight: 32,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
-    marginTop: spacing.xs,
+    color: '#111827',
+    textAlign: 'center',
   },
-  detailSub: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.medium,
-    color: colors.text.subtle,
-    marginTop: 4,
+  detailHeroSub: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: typography.fontFamily.regular,
+    color: '#4B5563',
+    textAlign: 'center',
+    marginTop: 6,
   },
-  infoCard: {
-    backgroundColor: colors.background.subtle,
-    borderRadius: borderRadius.lg,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: 'transparent',
+  detailHeroBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
   },
-  cardHeaderRow: {
+  detailHeroBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.xs,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: borderRadius.full,
   },
-  cardHeaderTitle: {
-    fontSize: typography.size.sm,
+  detailHeroBadgeText: {
+    fontSize: 12,
     fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
+    fontWeight: '600',
   },
-  cardBodyText: {
-    fontSize: typography.size.sm,
+  detailCardsWrap: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 16,
+    gap: 14,
+  },
+  detailCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  detailCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 14,
+  },
+  detailCardIconMint: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(85, 219, 186, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailCardIconRose: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 206, 206, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailCardTitle: {
+    fontSize: 17,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '700',
+    color: '#111827',
+    flex: 1,
+  },
+  detailBodyText: {
+    fontSize: 14,
+    lineHeight: 22,
     fontFamily: typography.fontFamily.regular,
-    color: colors.text.secondary,
+    color: '#4B5563',
+  },
+  detailDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 14,
+  },
+  concentrationBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    marginBottom: 14,
+  },
+  concentrationHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  concentrationLabel: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  concentrationValue: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '700',
+    color: colors.teal,
+  },
+  concentrationTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  concentrationFill: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: colors.primary,
+  },
+  concentrationHint: {
+    fontSize: 11.5,
+    fontFamily: typography.fontFamily.regular,
+    color: '#6B7280',
+    marginTop: 6,
+  },
+  overviewMetaGrid: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  overviewMetaCol: {
+    flex: 1,
+  },
+  overviewMetaLabel: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.regular,
+    color: '#6B7280',
+    marginBottom: 3,
+  },
+  overviewMetaVal: {
+    fontSize: 14,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  bulletList: {
+    gap: 14,
+  },
+  bulletRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  checkCircleMint: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(85, 219, 186, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  infoCircleRose: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 206, 206, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  bulletTitle: {
+    fontSize: 14,
     lineHeight: 20,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#111827',
+    marginBottom: 2,
+  },
+  bulletDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontFamily: typography.fontFamily.regular,
+    color: '#4B5563',
+  },
+  detailSoftNoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: 'rgba(85, 219, 186, 0.08)',
+    borderRadius: 12,
+    padding: 12,
+  },
+  detailSoftNoteText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: typography.fontFamily.regular,
+    color: '#374151',
+  },
+  compatSubHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  compatSubTitle: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  compatTagWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  compatMintTag: {
+    backgroundColor: 'rgba(85, 219, 186, 0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  compatMintTagText: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: colors.teal,
+  },
+  compatRoseTag: {
+    backgroundColor: 'rgba(255, 206, 206, 0.38)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  compatRoseTagText: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#DB2777',
+  },
+  recommendedUsageCard: {
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(85, 219, 186, 0.25)',
+    alignItems: 'center',
+  },
+  recommendedStarCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(85, 219, 186, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  recommendedUsageTitle: {
+    fontSize: 18,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+  },
+  recommendedUsageSub: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.regular,
+    color: '#4B5563',
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  usageRowsWrap: {
+    width: '100%',
+    gap: 10,
+  },
+  usageRowItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  usageRowLabel: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.regular,
+    color: '#374151',
+  },
+  usageRowValue: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+    color: '#111827',
+    textAlign: 'right',
+    flexShrink: 1,
+    marginLeft: 12,
+  },
+  matchingProductsHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  matchedProdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  matchedProdBrand: {
+    fontSize: 10,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.teal,
+    textTransform: 'uppercase',
+  },
+  matchedProdName: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.bold,
+    color: '#111827',
+    marginTop: 1,
+  },
+  matchedProdPrice: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.primaryDark,
+    marginTop: 2,
+  },
+  detailFooterBar: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingHorizontal: spacing.screenPadding,
+    paddingVertical: 12,
+  },
+  detailPrimaryCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    height: 52,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    shadowColor: '#55DBBA',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  detailPrimaryCtaText: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   tagFlexRow: {
     flexDirection: 'row',
@@ -1137,18 +2116,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: typography.fontFamily.bold,
     color: '#DC2626',
-  },
-  backToListBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingVertical: 14,
-    marginTop: spacing.md,
-  },
-  backToListText: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
   },
 });

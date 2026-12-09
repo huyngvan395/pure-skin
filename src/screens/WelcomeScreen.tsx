@@ -23,22 +23,14 @@ export const WelcomeScreen: React.FC = () => {
 
   return (
     <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
-      {/* Top Bar with Login / Skip to Login */}
+      {/* Top Bar synced with Figma 24:4 (Skip on right, single Login CTA at bottom) */}
       <View style={styles.topBar}>
-        <TouchableOpacity 
-          onPress={() => setCurrentScreen('login')}
-          style={styles.loginLink}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <Text style={styles.loginLinkText}>Đăng nhập</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
+        <TouchableOpacity
           onPress={() => setCurrentScreen(isAuthenticated ? 'main' : 'login')}
           style={styles.skipButton}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
-          <Text style={styles.skipText}>Bỏ qua khảo sát →</Text>
+          <Text style={styles.skipText}>Bỏ qua giới thiệu</Text>
         </TouchableOpacity>
       </View>
 
@@ -69,7 +61,7 @@ export const WelcomeScreen: React.FC = () => {
             onPress={() => setCurrentScreen('quiz')}
             style={styles.startButton}
           >
-            <Text style={styles.startButtonText}>Khảo sát da & Bắt đầu</Text>
+            <Text style={styles.startButtonText}>Bắt đầu</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -77,7 +69,7 @@ export const WelcomeScreen: React.FC = () => {
             onPress={() => setCurrentScreen('login')}
             style={styles.secondaryLoginButton}
           >
-            <Text style={styles.secondaryLoginText}>Đã có tài khoản? Đăng nhập ngay</Text>
+            <Text style={styles.secondaryLoginText}>Đã có tài khoản? Đăng nhập</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -89,7 +81,7 @@ const styles = StyleSheet.create({
   topBar: {
     height: 48,
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     paddingHorizontal: spacing.screenPadding,
   },

@@ -1,21 +1,19 @@
-import React, { useState } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  Modal, 
-  TouchableOpacity, 
-  ScrollView, 
-  TextInput 
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Modal,
+  TouchableOpacity,
+  ScrollView,
+  TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
-import { Button } from '../components/common/Button';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
-import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
 import { RoutineStep } from '../types';
 
@@ -31,17 +29,32 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
   routineType,
 }) => {
   const { routines, saveCustomRoutine } = useApp();
-  
+
   const currentRoutine = routines.find(r => r.type === routineType) || routines[0];
   const [steps, setSteps] = useState<RoutineStep[]>(currentRoutine.steps);
-  
-  // New step modal state
+
+  useEffect(() => {
+    if (visible) {
+      const target = routines.find(r => r.type === routineType) || routines[0];
+      setSteps(target.steps);
+      setEditingStepId(null);
+      setIsAdding(false);
+    }
+  }, [visible, routineType, routines]);
+
+  // Inline quick-edit state for an existing step
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [editStepName, setEditStepName] = useState<string>('');
+  const [editStepProd, setEditStepProd] = useState<string>('');
+
+  // New step form state
   const [isAdding, setIsAdding] = useState<boolean>(false);
   const [newStepName, setNewStepName] = useState<string>('');
   const [newStepProd, setNewStepProd] = useState<string>('');
   const [newStepDuration, setNewStepDuration] = useState<string>('2');
 
   const handleDeleteStep = (id: string) => {
+    if (editingStepId === id) setEditingStepId(null);
     setSteps(prev => prev.filter(s => s.id !== id).map((s, idx) => ({ ...s, order: idx + 1 })));
   };
 
@@ -63,6 +76,33 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
     setSteps(newSteps.map((s, idx) => ({ ...s, order: idx + 1 })));
   };
 
+  const handleStartQuickEdit = (step: RoutineStep) => {
+    if (editingStepId === step.id) {
+      setEditingStepId(null);
+      return;
+    }
+    setIsAdding(false);
+    setEditingStepId(step.id);
+    setEditStepName(step.name);
+    setEditStepProd(step.productName || '');
+  };
+
+  const handleCommitQuickEdit = (id: string) => {
+    if (!editStepName.trim()) return;
+    setSteps(prev =>
+      prev.map(s =>
+        s.id === id
+          ? {
+              ...s,
+              name: editStepName.trim(),
+              productName: editStepProd.trim() || undefined,
+            }
+          : s
+      )
+    );
+    setEditingStepId(null);
+  };
+
   const handleAddStep = () => {
     if (!newStepName.trim()) return;
     const newStepItem: RoutineStep = {
@@ -71,12 +111,13 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
       name: newStepName.trim(),
       category: 'Chăm sóc tùy chỉnh',
       completed: false,
-      durationMinutes: parseInt(newStepDuration) || 2,
+      durationMinutes: parseInt(newStepDuration, 10) || 2,
       productName: newStepProd.trim() || undefined,
     };
     setSteps(prev => [...prev, newStepItem]);
     setNewStepName('');
     setNewStepProd('');
+    setNewStepDuration('2');
     setIsAdding(false);
   };
 
@@ -87,71 +128,117 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
+      <ScreenContainer edges={['top', 'bottom']} backgroundColor="#F8FAFC">
         <Header
           title="Chỉnh sửa chu trình"
           subtitle={currentRoutine.title}
           onBack={onClose}
-          rightAction={
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-          }
         />
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={styles.scrollFlex}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
           <Text style={styles.guideText}>
-            Sắp xếp lại thứ tự hoặc chạm vào nút xóa để tùy biến các bước cho phù hợp với bạn.
+            Sắp xếp thứ tự, chạm vào thẻ để sửa nhanh hoặc nhấn nút xóa để tùy biến các bước phù hợp với bạn.
           </Text>
 
-          {/* Steps List (Figma 35:1458) */}
+          {/* Steps List (Synced with Figma 35:1458) */}
           <View style={styles.stepList}>
-            {steps.map((step, idx) => (
-              <View key={step.id} style={styles.stepCard}>
-                <View style={styles.orderBadge}>
-                  <Text style={styles.orderText}>{idx + 1}</Text>
-                </View>
+            {steps.map((step, idx) => {
+              const isEditingThis = editingStepId === step.id;
+              return (
+                <View key={step.id} style={styles.stepCardWrap}>
+                  <View style={styles.stepCardRow}>
+                    <TouchableOpacity
+                      style={styles.stepInfoTouch}
+                      activeOpacity={0.75}
+                      onPress={() => handleStartQuickEdit(step)}
+                    >
+                      <View style={styles.stepBadgePill}>
+                        <Text style={styles.stepBadgeText}>Bước {idx + 1}</Text>
+                      </View>
+                      <Text style={styles.stepName} numberOfLines={2}>
+                        {step.name}
+                      </Text>
+                      {step.productName ? (
+                        <Text style={styles.stepProduct} numberOfLines={1}>
+                          {step.productName}
+                        </Text>
+                      ) : null}
+                    </TouchableOpacity>
 
-                <View style={styles.stepInfoCol}>
-                  <Text style={styles.stepName}>{step.name}</Text>
-                  {step.productName && (
-                    <Text style={styles.stepProduct} numberOfLines={1}>
-                      {step.productName}
-                    </Text>
+                    {/* Reorder + Delete controls */}
+                    <View style={styles.actionsRight}>
+                      <View style={styles.arrowCol}>
+                        <TouchableOpacity
+                          onPress={() => handleMoveUp(idx)}
+                          disabled={idx === 0}
+                          style={[styles.arrowBtn, idx === 0 && { opacity: 0.28 }]}
+                          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                        >
+                          <Ionicons name="chevron-up" size={18} color={colors.text.secondary} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => handleMoveDown(idx)}
+                          disabled={idx === steps.length - 1}
+                          style={[styles.arrowBtn, idx === steps.length - 1 && { opacity: 0.28 }]}
+                          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                        >
+                          <Ionicons name="chevron-down" size={18} color={colors.text.secondary} />
+                        </TouchableOpacity>
+                      </View>
+
+                      <TouchableOpacity
+                        onPress={() => handleDeleteStep(step.id)}
+                        style={styles.deleteBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {isEditingThis && (
+                    <View style={styles.inlineEditBox}>
+                      <TextInput
+                        style={styles.inputField}
+                        placeholder="Tên bước chăm sóc"
+                        placeholderTextColor={colors.text.light}
+                        value={editStepName}
+                        onChangeText={setEditStepName}
+                      />
+                      <TextInput
+                        style={styles.inputField}
+                        placeholder="Tên sản phẩm (tùy chọn)"
+                        placeholderTextColor={colors.text.light}
+                        value={editStepProd}
+                        onChangeText={setEditStepProd}
+                      />
+                      <View style={styles.formBtnRow}>
+                        <TouchableOpacity
+                          onPress={() => setEditingStepId(null)}
+                          style={styles.cancelFormBtn}
+                        >
+                          <Text style={styles.cancelFormText}>Đóng</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => handleCommitQuickEdit(step.id)}
+                          style={styles.confirmFormBtn}
+                        >
+                          <Text style={styles.confirmFormText}>Cập nhật bước</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
                   )}
                 </View>
-
-                {/* Move buttons */}
-                <View style={styles.arrowCol}>
-                  <TouchableOpacity 
-                    onPress={() => handleMoveUp(idx)} 
-                    disabled={idx === 0}
-                    style={[styles.arrowBtn, idx === 0 && { opacity: 0.3 }]}
-                  >
-                    <Ionicons name="chevron-up" size={18} color={colors.text.secondary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity 
-                    onPress={() => handleMoveDown(idx)} 
-                    disabled={idx === steps.length - 1}
-                    style={[styles.arrowBtn, idx === steps.length - 1 && { opacity: 0.3 }]}
-                  >
-                    <Ionicons name="chevron-down" size={18} color={colors.text.secondary} />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Delete button */}
-                <TouchableOpacity 
-                  onPress={() => handleDeleteStep(step.id)} 
-                  style={styles.deleteBtn}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <Ionicons name="trash-outline" size={18} color="#EF4444" />
-                </TouchableOpacity>
-              </View>
-            ))}
+              );
+            })}
           </View>
 
-          {/* Add Step Card */}
+          {/* Add Step Form / Dashed Mint Button */}
           {isAdding ? (
             <View style={styles.addFormCard}>
               <Text style={styles.addFormTitle}>Thêm bước mới</Text>
@@ -187,97 +274,133 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
               </View>
             </View>
           ) : (
-            <TouchableOpacity 
-              style={styles.addStepButton} 
-              onPress={() => setIsAdding(true)}
-              activeOpacity={0.7}
+            <TouchableOpacity
+              style={styles.addStepButton}
+              onPress={() => {
+                setEditingStepId(null);
+                setIsAdding(true);
+              }}
+              activeOpacity={0.75}
             >
-              <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
+              <Ionicons name="add-circle-outline" size={20} color={colors.primaryDark} />
               <Text style={styles.addStepText}>Thêm bước mới</Text>
             </TouchableOpacity>
           )}
-
-          {/* Bottom Actions */}
-          <View style={styles.bottomRow}>
-            <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
-              <Text style={styles.cancelBtnText}>Hủy</Text>
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Button title="Lưu thay đổi" onPress={handleSave} variant="primary" size="md" />
-            </View>
-          </View>
         </ScrollView>
+
+        {/* Fixed Bottom Footer (Outside ScrollView — NEVER clipped!) */}
+        <View style={styles.footerBar}>
+          <TouchableOpacity onPress={onClose} style={styles.cancelBtn} activeOpacity={0.8}>
+            <Text style={styles.cancelBtnText}>Hủy</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleSave} style={styles.saveBtn} activeOpacity={0.85}>
+            <Text style={styles.saveBtnText}>Lưu thay đổi</Text>
+          </TouchableOpacity>
+        </View>
       </ScreenContainer>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  closeBtn: {
-    padding: 6,
+  scrollFlex: {
+    flex: 1,
   },
   scrollContent: {
-    padding: spacing.screenPadding,
-    paddingBottom: 40,
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 16,
+    paddingBottom: 28,
   },
   guideText: {
-    fontSize: typography.size.sm,
+    fontSize: 13,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,
-    marginBottom: spacing.lg,
+    marginBottom: 16,
     lineHeight: 20,
   },
   stepList: {
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
+    gap: 10,
+    marginBottom: 16,
   },
-  stepCard: {
+  stepCardWrap: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    borderRadius: 14,
+    padding: 14,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  stepCardRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background.subtle,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
+    gap: 8,
   },
-  orderBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.sm,
-  },
-  orderText: {
-    fontSize: typography.size.xs,
-    fontFamily: typography.fontFamily.bold,
-    color: colors.primary,
-  },
-  stepInfoCol: {
+  stepInfoTouch: {
     flex: 1,
-    marginRight: spacing.xs,
+  },
+  stepBadgePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E6FAF5',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    marginBottom: 6,
+  },
+  stepBadgeText: {
+    fontSize: 11,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: '#0F766E',
   },
   stepName: {
-    fontSize: typography.size.sm,
+    fontSize: 14.5,
     fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+    lineHeight: 20,
   },
   stepProduct: {
-    fontSize: typography.size.xs,
+    fontSize: 12,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,
     marginTop: 2,
   },
-  arrowCol: {
+  actionsRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginRight: spacing.sm,
+  },
+  arrowCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   arrowBtn: {
-    padding: 4,
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   deleteBtn: {
-    padding: 6,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
+  },
+  inlineEditBox: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   addStepButton: {
     flexDirection: 'row',
@@ -286,44 +409,47 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: colors.primary,
-    borderRadius: borderRadius.lg,
+    borderRadius: 14,
     paddingVertical: 14,
-    gap: spacing.xs,
-    marginBottom: spacing.xl,
+    gap: 8,
     backgroundColor: '#F0FDF9',
   },
   addStepText: {
-    fontSize: typography.size.sm,
+    fontSize: 14.5,
     fontFamily: typography.fontFamily.bold,
-    color: colors.primary,
+    fontWeight: typography.weight.bold,
+    color: colors.primaryDark,
   },
   addFormCard: {
-    backgroundColor: colors.background.subtle,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.xl,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 14,
   },
   addFormTitle: {
-    fontSize: typography.size.sm,
+    fontSize: 14,
     fontFamily: typography.fontFamily.bold,
-    color: colors.text.secondary,
-    marginBottom: spacing.sm,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+    marginBottom: 10,
   },
   inputField: {
-    backgroundColor: colors.background.white,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: colors.border.light,
-    borderRadius: borderRadius.md,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: typography.size.sm,
-    color: colors.text.secondary,
-    marginBottom: spacing.sm,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: colors.text.primary,
+    marginBottom: 8,
   },
   formBtnRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    gap: spacing.sm,
+    alignItems: 'center',
+    gap: 8,
     marginTop: 4,
   },
   cancelFormBtn: {
@@ -331,33 +457,59 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   cancelFormText: {
-    fontSize: typography.size.xs,
+    fontSize: 13,
     color: colors.text.subtle,
+    fontWeight: typography.weight.medium,
   },
   confirmFormBtn: {
     backgroundColor: colors.primary,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 14,
-    borderRadius: borderRadius.md,
+    borderRadius: 10,
   },
   confirmFormText: {
-    fontSize: typography.size.xs,
+    fontSize: 13,
     fontFamily: typography.fontFamily.bold,
-    color: colors.background.white,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
   },
-  bottomRow: {
+  footerBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: 12,
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 12,
+    paddingBottom: 16,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   cancelBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    flex: 1,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelBtnText: {
-    fontSize: typography.size.sm,
-    fontFamily: typography.fontFamily.medium,
-    color: colors.text.subtle,
+    fontSize: 15,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: '#374151',
+  },
+  saveBtn: {
+    flex: 1.35,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveBtnText: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
   },
 });
-

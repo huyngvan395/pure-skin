@@ -19,6 +19,8 @@ interface QuizOption {
   title: string;
   desc?: string;
   iconName: keyof typeof Ionicons.glyphMap;
+  iconBg: string;
+  iconColor: string;
 }
 
 export const QuizScreen: React.FC = () => {
@@ -26,46 +28,47 @@ export const QuizScreen: React.FC = () => {
   const [step, setStep] = useState<number>(1);
   const [selectedSkinType, setSelectedSkinType] = useState<string>('Da hỗn hợp');
   const [selectedConcerns, setSelectedConcerns] = useState<string[]>(['Mụn', 'Thâm nám']);
-  const [selectedSensitivity, setSelectedSensitivity] = useState<string>('Thỉnh thoảng');
-  const [selectedLifestyles, setSelectedLifestyles] = useState<string[]>(['Thường xuyên ra nắng']);
+  const [selectedSensitivity, setSelectedSensitivity] = useState<string>('Hơi nhạy cảm');
+  const [selectedLifestyles, setSelectedLifestyles] = useState<string[]>(['Ánh nắng']);
   const [selectedGoal, setSelectedGoal] = useState<string>('Da sạch mụn, đều màu');
   const [errorText, setErrorText] = useState<string>('');
 
-  // 5 Step Questions matching Figma Frames
+  // 5 Step Questions synced 100% with Figma Frames & Admin Quiz Catalog
   const skinTypeOptions: QuizOption[] = [
-    { id: 'oily', title: 'Da dầu', desc: 'Bóng dầu, lỗ chân lông to', iconName: 'water-outline' },
-    { id: 'dry', title: 'Da khô', desc: 'Căng rát, bong tróc', iconName: 'leaf-outline' },
-    { id: 'combination', title: 'Da hỗn hợp', desc: 'Vùng chữ T dầu, má khô', iconName: 'git-branch-outline' },
-    { id: 'sensitive', title: 'Da nhạy cảm', desc: 'Dễ kích ứng, mẫn cảm', iconName: 'shield-outline' },
-    { id: 'normal', title: 'Da thường', desc: 'Cân bằng, ít vấn đề', iconName: 'checkmark-circle-outline' },
+    { id: 'oily', title: 'Da dầu', desc: 'Bóng dầu, lỗ chân lông to', iconName: 'water-outline', iconBg: '#EFF6FF', iconColor: '#2563EB' },
+    { id: 'dry', title: 'Da khô', desc: 'Căng rát, bong tróc', iconName: 'leaf-outline', iconBg: '#FFF7ED', iconColor: '#EA580C' },
+    { id: 'combination', title: 'Da hỗn hợp', desc: 'Vùng chữ T dầu, má khô', iconName: 'git-branch-outline', iconBg: '#FAF5FF', iconColor: '#9333EA' },
+    { id: 'sensitive', title: 'Da nhạy cảm', desc: 'Dễ kích ứng, mẫn cảm', iconName: 'shield-outline', iconBg: '#FEF2F2', iconColor: '#DC2626' },
+    { id: 'normal', title: 'Da thường', desc: 'Cân bằng, ít vấn đề', iconName: 'checkmark-circle-outline', iconBg: '#F0FDF4', iconColor: '#16A34A' },
   ];
 
   const concernOptions: QuizOption[] = [
-    { id: 'acne', title: 'Mụn', desc: 'Mụn viêm, đầu đen, sợi bã nhờn', iconName: 'warning-outline' },
-    { id: 'wrinkles', title: 'Nếp nhăn', desc: 'Vết chân chim, rãnh cười', iconName: 'analytics-outline' },
-    { id: 'pigment', title: 'Thâm nám', desc: 'Đốm nâu, tàn nhang, da sạm', iconName: 'color-palette-outline' },
-    { id: 'pores', title: 'Lỗ chân lông to', desc: 'Bít tắc bã nhờn', iconName: 'apps-outline' },
-    { id: 'redness', title: 'Mẩn đỏ', desc: 'Dễ ửng đỏ, lộ mao mạch', iconName: 'flame-outline' },
+    { id: 'acne', title: 'Mụn', desc: 'Mụn viêm, đầu đen, sợi bã nhờn', iconName: 'warning-outline', iconBg: '#FEF2F2', iconColor: '#DC2626' },
+    { id: 'wrinkles', title: 'Nếp nhăn', desc: 'Vết chân chim, rãnh cười', iconName: 'analytics-outline', iconBg: '#FFF7ED', iconColor: '#EA580C' },
+    { id: 'pigment', title: 'Thâm nám', desc: 'Đốm nâu, tàn nhang, da sạm', iconName: 'color-palette-outline', iconBg: '#FEFCE8', iconColor: '#CA8A04' },
+    { id: 'pores', title: 'Lỗ chân lông to', desc: 'Bít tắc bã nhờn', iconName: 'apps-outline', iconBg: '#EFF6FF', iconColor: '#2563EB' },
+    { id: 'redness', title: 'Mẩn đỏ', desc: 'Dễ ửng đỏ, lộ mao mạch', iconName: 'flame-outline', iconBg: '#FDF2F8', iconColor: '#DB2777' },
   ];
 
   const sensitivityOptions: QuizOption[] = [
-    { id: 'low', title: 'Ít nhạy cảm', desc: 'Hiếm khi bị châm chích khi đổi mỹ phẩm', iconName: 'shield-checkmark-outline' },
-    { id: 'medium', title: 'Thỉnh thoảng', desc: 'Hơi đỏ rát khi thời tiết thay đổi', iconName: 'alert-circle-outline' },
-    { id: 'high', title: 'Rất nhạy cảm', desc: 'Dễ dị ứng, nổi mẩn với hoạt chất mạnh', iconName: 'shield-outline' },
+    { id: 'high', title: 'Rất nhạy cảm', desc: 'Dễ phản ứng với mỹ phẩm', iconName: 'shield-outline', iconBg: '#FEE2E2', iconColor: '#DC2626' },
+    { id: 'medium', title: 'Hơi nhạy cảm', desc: 'Thỉnh thoảng kích ứng nhẹ', iconName: 'alert-circle-outline', iconBg: '#FFEDD5', iconColor: '#EA580C' },
+    { id: 'normal', title: 'Da thường', desc: 'Hợp với hầu hết sản phẩm', iconName: 'shield-checkmark-outline', iconBg: '#DCFCE7', iconColor: '#16A34A' },
+    { id: 'unsure', title: 'Không chắc', desc: 'Cần hỗ trợ xác định', iconName: 'help-circle-outline', iconBg: '#F3F4F6', iconColor: '#4B5563' },
   ];
 
   const lifestyleOptions: QuizOption[] = [
-    { id: 'sleep', title: 'Ngủ dưới 6 tiếng', desc: 'Thường xuyên thức khuya', iconName: 'moon-outline' },
-    { id: 'sun', title: 'Thường xuyên ra nắng', desc: 'Tiếp xúc nhiều với tia cực tím', iconName: 'sunny-outline' },
-    { id: 'water', title: 'Uống ít nước', desc: 'Dưới 1.5 lít mỗi ngày', iconName: 'water-outline' },
-    { id: 'makeup', title: 'Trang điểm mỗi ngày', desc: 'Cần làm sạch sâu', iconName: 'sparkles-outline' },
+    { id: 'stress', title: 'Căng thẳng', desc: 'Áp lực công việc, lo âu hằng ngày', iconName: 'pulse-outline', iconBg: '#FEF2F2', iconColor: '#DC2626' },
+    { id: 'sleep', title: 'Giấc ngủ', desc: 'Ngủ dưới 7 tiếng hoặc giờ giấc thất thường', iconName: 'moon-outline', iconBg: '#EFF6FF', iconColor: '#2563EB' },
+    { id: 'sun', title: 'Ánh nắng', desc: 'Hoạt động ngoài trời, tiếp xúc nhiều tia UV', iconName: 'sunny-outline', iconBg: '#FEFCE8', iconColor: '#CA8A04' },
+    { id: 'diet', title: 'Chế độ ăn', desc: 'Đồ ngọt, cay nóng hoặc thực phẩm chế biến sẵn', iconName: 'restaurant-outline', iconBg: '#F0FDF4', iconColor: '#16A34A' },
   ];
 
   const goalOptions: QuizOption[] = [
-    { id: 'g1', title: 'Da sạch mụn, đều màu', desc: 'Kiểm soát bã nhờn và thâm sau mụn', iconName: 'checkmark-done-circle-outline' },
-    { id: 'g2', title: 'Cấp ẩm căng bóng Glass Skin', desc: 'Tăng cường hàng rào giữ nước', iconName: 'water-outline' },
-    { id: 'g3', title: 'Chống lão hóa & Nâng cơ', desc: 'Làm mờ nếp nhăn và săn chắc da', iconName: 'trending-up-outline' },
-    { id: 'g4', title: 'Phục hồi da nhạy cảm', desc: 'Làm dịu và củng cố màng bảo vệ', iconName: 'shield-outline' },
+    { id: 'g1', title: 'Da sạch mụn, đều màu', desc: 'Kiểm soát bã nhờn và thâm sau mụn', iconName: 'checkmark-done-circle-outline', iconBg: '#FEF2F2', iconColor: '#DC2626' },
+    { id: 'g2', title: 'Cấp ẩm căng bóng Glass Skin', desc: 'Tăng cường hàng rào giữ nước', iconName: 'water-outline', iconBg: '#EFF6FF', iconColor: '#2563EB' },
+    { id: 'g3', title: 'Chống lão hóa & Nâng cơ', desc: 'Làm mờ nếp nhăn và săn chắc da', iconName: 'trending-up-outline', iconBg: '#FEFCE8', iconColor: '#CA8A04' },
+    { id: 'g4', title: 'Phục hồi da nhạy cảm', desc: 'Làm dịu và củng cố màng bảo vệ', iconName: 'shield-outline', iconBg: '#F0FDF4', iconColor: '#16A34A' },
   ];
 
   const toggleMultiSelect = (list: string[], setList: (val: string[]) => void, item: string) => {
@@ -121,7 +124,7 @@ export const QuizScreen: React.FC = () => {
           style={styles.backButton}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
+          <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
         </TouchableOpacity>
         <Text style={styles.stepText}>Bước {step}/5</Text>
       </View>
@@ -155,8 +158,8 @@ export const QuizScreen: React.FC = () => {
                     }}
                     style={[styles.optionCard, isSelected && styles.optionCardSelected]}
                   >
-                    <View style={[styles.iconCircle, isSelected && styles.iconCircleSelected]}>
-                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : colors.text.muted} />
+                    <View style={[styles.iconCircle, { backgroundColor: option.iconBg }, isSelected && styles.iconCircleSelected]}>
+                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : option.iconColor} />
                     </View>
                     <View style={styles.optionTextContainer}>
                       <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>{option.title}</Text>
@@ -191,8 +194,8 @@ export const QuizScreen: React.FC = () => {
                     onPress={() => toggleMultiSelect(selectedConcerns, setSelectedConcerns, option.title)}
                     style={[styles.optionCard, isSelected && styles.optionCardSelected]}
                   >
-                    <View style={[styles.iconCircle, isSelected && styles.iconCircleSelected]}>
-                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : colors.text.muted} />
+                    <View style={[styles.iconCircle, { backgroundColor: option.iconBg }, isSelected && styles.iconCircleSelected]}>
+                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : option.iconColor} />
                     </View>
                     <View style={styles.optionTextContainer}>
                       <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>{option.title}</Text>
@@ -211,8 +214,8 @@ export const QuizScreen: React.FC = () => {
         {step === 3 && (
           <>
             <View style={styles.questionSection}>
-              <Text style={styles.questionTitle}>Mức độ nhạy cảm của da?</Text>
-              <Text style={styles.questionSubtitle}>Giúp AI lựa chọn nồng độ hoạt chất an toàn</Text>
+              <Text style={styles.questionTitle}>Da bạn nhạy cảm ở mức nào?</Text>
+              <Text style={styles.questionSubtitle}>Điều này giúp chúng tôi gợi ý sản phẩm phù hợp với loại da của bạn.</Text>
             </View>
 
             <View style={styles.optionsSection}>
@@ -228,8 +231,8 @@ export const QuizScreen: React.FC = () => {
                     }}
                     style={[styles.optionCard, isSelected && styles.optionCardSelected]}
                   >
-                    <View style={[styles.iconCircle, isSelected && styles.iconCircleSelected]}>
-                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : colors.text.muted} />
+                    <View style={[styles.iconCircle, { backgroundColor: option.iconBg }, isSelected && styles.iconCircleSelected]}>
+                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : option.iconColor} />
                     </View>
                     <View style={styles.optionTextContainer}>
                       <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>{option.title}</Text>
@@ -248,8 +251,8 @@ export const QuizScreen: React.FC = () => {
         {step === 4 && (
           <>
             <View style={styles.questionSection}>
-              <Text style={styles.questionTitle}>Thói quen sinh hoạt của bạn?</Text>
-              <Text style={styles.questionSubtitle}>Các yếu tố môi trường tác động trực tiếp đến hàng rào da</Text>
+              <Text style={styles.questionTitle}>Điều gì ảnh hưởng đến da bạn?</Text>
+              <Text style={styles.questionSubtitle}>Chọn tất cả yếu tố lối sống ảnh hưởng đến sức khỏe làn da</Text>
             </View>
 
             <View style={styles.optionsSection}>
@@ -262,8 +265,8 @@ export const QuizScreen: React.FC = () => {
                     onPress={() => toggleMultiSelect(selectedLifestyles, setSelectedLifestyles, option.title)}
                     style={[styles.optionCard, isSelected && styles.optionCardSelected]}
                   >
-                    <View style={[styles.iconCircle, isSelected && styles.iconCircleSelected]}>
-                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : colors.text.muted} />
+                    <View style={[styles.iconCircle, { backgroundColor: option.iconBg }, isSelected && styles.iconCircleSelected]}>
+                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : option.iconColor} />
                     </View>
                     <View style={styles.optionTextContainer}>
                       <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>{option.title}</Text>
@@ -299,8 +302,8 @@ export const QuizScreen: React.FC = () => {
                     }}
                     style={[styles.optionCard, isSelected && styles.optionCardSelected]}
                   >
-                    <View style={[styles.iconCircle, isSelected && styles.iconCircleSelected]}>
-                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : colors.text.muted} />
+                    <View style={[styles.iconCircle, { backgroundColor: option.iconBg }, isSelected && styles.iconCircleSelected]}>
+                      <Ionicons name={option.iconName} size={22} color={isSelected ? colors.primary : option.iconColor} />
                     </View>
                     <View style={styles.optionTextContainer}>
                       <Text style={[styles.optionTitle, isSelected && styles.optionTitleSelected]}>{option.title}</Text>
@@ -353,7 +356,12 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   backButton: {
-    padding: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stepText: {
     fontSize: 14,

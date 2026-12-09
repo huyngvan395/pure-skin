@@ -7,8 +7,11 @@ import {
   JournalRecord,
   ProductItem,
   ChatMessage,
+  ChatSessionSummary,
+  RoutineComplianceLog,
 } from '../types';
 import { getSupabase, isSupabaseConfigured } from './supabase';
+import { extractImageUriString, resolveImageSource } from '../utils/imageSource';
 
 const SESSION_USER_KEY = 'pureskin_active_session_user';
 const ACCOUNTS_REGISTRY_KEY = 'pureskin_registered_accounts_v2';
@@ -63,6 +66,97 @@ export const simpleHashPassword = (email: string, password: string): string => {
 let currentActiveUid: string | null = null;
 
 const getScopedKey = (uid: string, key: string) => `pureskin_u_${uid}_${key}`;
+
+const extractMissingColumnName = (error: { code?: string; message?: string } | null): string | null => {
+  if (!error) return null;
+  const msg = typeof error.message === 'string' ? error.message : '';
+  const isMissingColCode =
+    error.code === 'PGRST204' || error.code === '42703' || msg.includes('schema cache');
+  if (!isMissingColCode) return null;
+
+  const pgrstMatch = msg.match(/Could not find the '([^']+)' column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  const pgMatch = msg.match(/column "([^"]+)" of relation/i);
+  if (pgMatch?.[1]) return pgMatch[1];
+
+  return '__UNKNOWN__';
+};
+
+async function insertRowWithColumnFallback(
+  supabase: NonNullable<ReturnType<typeof getSupabase>>,
+  table: string,
+  fullPayload: Record<string, any>,
+  coreFallbackPayload?: Record<string, any>,
+  contextLabel = table
+): Promise<boolean> {
+  const workingPayload: Record<string, any> = { ...fullPayload };
+  const strippedColumns: string[] = [];
+
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const { error } = await supabase.from(table).insert(workingPayload);
+    if (!error) {
+      if (strippedColumns.length > 0) {
+        console.warn(
+          `[PureSkin DB] ${contextLabel} succeeded after stripping unmigrated column(s): ${strippedColumns.join(', ')}. ` +
+            'Hãy chạy supabase/fix_skin_scans_columns.sql trên Supabase SQL Editor để đồng bộ đầy đủ schema.'
+        );
+      }
+      return true;
+    }
+
+    const missingCol = extractMissingColumnName(error);
+    if (missingCol && missingCol !== '__UNKNOWN__' && missingCol in workingPayload) {
+      delete workingPayload[missingCol];
+      strippedColumns.push(missingCol);
+      continue;
+    }
+
+    if (missingCol && coreFallbackPayload) {
+      const retry = await supabase.from(table).insert(coreFallbackPayload);
+      if (!retry.error) {
+        console.warn(
+          `[PureSkin DB] ${contextLabel} saved using minimal core columns (migration pending: supabase/fix_skin_scans_columns.sql).`
+        );
+        return true;
+      }
+      console.warn(`[PureSkin DB] ${contextLabel} core fallback warning:`, retry.error);
+      return false;
+    }
+
+    console.warn(`[PureSkin DB] ${contextLabel} insert warning:`, error);
+    return false;
+  }
+
+  if (coreFallbackPayload) {
+    const retry = await supabase.from(table).insert(coreFallbackPayload);
+    if (!retry.error) return true;
+    console.warn(`[PureSkin DB] ${contextLabel} final core fallback warning:`, retry.error);
+  }
+  return false;
+}
+
+async function upsertRowWithColumnFallback(
+  supabase: NonNullable<ReturnType<typeof getSupabase>>,
+  table: string,
+  fullPayload: Record<string, any>,
+  contextLabel = table
+): Promise<boolean> {
+  const workingPayload: Record<string, any> = { ...fullPayload };
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { error } = await supabase.from(table).upsert(workingPayload);
+    if (!error) return true;
+
+    const missingCol = extractMissingColumnName(error);
+    if (missingCol && missingCol !== '__UNKNOWN__' && missingCol in workingPayload) {
+      delete workingPayload[missingCol];
+      continue;
+    }
+    console.warn(`[PureSkin DB] ${contextLabel} upsert warning:`, error);
+    return false;
+  }
+  return false;
+}
 
 export const databaseService = {
   setActiveUserId(uid: string | null) {
@@ -230,16 +324,27 @@ export const databaseService = {
   // 1. Load persisted local state for a specific user
   async loadUserLocalState(uid: string) {
     try {
-      const [userRaw, scansRaw, routinesRaw, journalsRaw, shelfRaw, chatRaw, bookmarksRaw] =
-        await Promise.all([
-          AsyncStorage.getItem(getScopedKey(uid, 'user')),
-          AsyncStorage.getItem(getScopedKey(uid, 'scans')),
-          AsyncStorage.getItem(getScopedKey(uid, 'routines')),
-          AsyncStorage.getItem(getScopedKey(uid, 'journals')),
-          AsyncStorage.getItem(getScopedKey(uid, 'shelf')),
-          AsyncStorage.getItem(getScopedKey(uid, 'chat')),
-          AsyncStorage.getItem(getScopedKey(uid, 'bookmarks')),
-        ]);
+      const [
+        userRaw,
+        scansRaw,
+        routinesRaw,
+        journalsRaw,
+        shelfRaw,
+        chatRaw,
+        bookmarksRaw,
+        complianceRaw,
+        chatSessionsRaw,
+      ] = await Promise.all([
+        AsyncStorage.getItem(getScopedKey(uid, 'user')),
+        AsyncStorage.getItem(getScopedKey(uid, 'scans')),
+        AsyncStorage.getItem(getScopedKey(uid, 'routines')),
+        AsyncStorage.getItem(getScopedKey(uid, 'journals')),
+        AsyncStorage.getItem(getScopedKey(uid, 'shelf')),
+        AsyncStorage.getItem(getScopedKey(uid, 'chat')),
+        AsyncStorage.getItem(getScopedKey(uid, 'bookmarks')),
+        AsyncStorage.getItem(getScopedKey(uid, 'compliance')),
+        AsyncStorage.getItem(getScopedKey(uid, 'chat_sessions')),
+      ]);
 
       return {
         user: userRaw ? (JSON.parse(userRaw) as UserProfile) : null,
@@ -249,6 +354,8 @@ export const databaseService = {
         shelf: shelfRaw ? (JSON.parse(shelfRaw) as ProductItem[]) : null,
         chat: chatRaw ? (JSON.parse(chatRaw) as ChatMessage[]) : null,
         bookmarks: bookmarksRaw ? (JSON.parse(bookmarksRaw) as string[]) : null,
+        complianceLogs: complianceRaw ? (JSON.parse(complianceRaw) as RoutineComplianceLog[]) : null,
+        chatSessions: chatSessionsRaw ? (JSON.parse(chatSessionsRaw) as ChatSessionSummary[]) : null,
       };
     } catch {
       return {
@@ -259,6 +366,8 @@ export const databaseService = {
         shelf: null,
         chat: null,
         bookmarks: null,
+        complianceLogs: null,
+        chatSessions: null,
       };
     }
   },
@@ -273,17 +382,22 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured()) {
-        await supabase.from('profiles').upsert({
-          id: uid,
-          full_name: user.name,
-          email: user.email.trim().toLowerCase(),
-          skin_type: user.skinType,
-          concerns: user.concerns,
-          goals: user.goals,
-          location: user.location,
-          joined_date: user.joinedDate,
-          updated_at: new Date().toISOString(),
-        });
+        await upsertRowWithColumnFallback(
+          supabase,
+          'profiles',
+          {
+            id: uid,
+            full_name: user.name,
+            email: user.email.trim().toLowerCase(),
+            skin_type: user.skinType,
+            concerns: user.concerns,
+            goals: user.goals,
+            location: user.location,
+            joined_date: user.joinedDate,
+            updated_at: new Date().toISOString(),
+          },
+          'saveUserProfile'
+        );
       }
     } catch (err) {
       console.warn('saveUserProfile sync warning:', err);
@@ -300,18 +414,13 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured() && newScan) {
-        const imgUrl =
-          typeof newScan.imageUri === 'string'
-            ? newScan.imageUri
-            : newScan.imageUri?.uri || null;
+        const imgUrl = extractImageUriString(newScan.imageUri);
 
-        await supabase.from('skin_scans').insert({
+        // Strictly minimal core columns guaranteed on legacy skin_scans tables (NO detected_skin_type / extended cols)
+        const coreBasePayload = {
           user_id: uid,
           overall_score: newScan.overallScore,
           status_text: newScan.statusText,
-          detected_skin_type: newScan.detectedSkinType || null,
-          detected_concerns: newScan.detectedConcerns || [],
-          image_url: imgUrl,
           hydration_score: newScan.metrics.hydration.score,
           hydration_text: newScan.metrics.hydration.text,
           uv_damage_score: newScan.metrics.uvDamage.score,
@@ -327,11 +436,88 @@ export const databaseService = {
           pigmentation_score: newScan.metrics.pigmentation.score,
           pigmentation_text: newScan.metrics.pigmentation.text,
           ai_insight: newScan.aiInsight,
+        };
+
+        const fullPayload = {
+          ...coreBasePayload,
+          detected_skin_type: newScan.detectedSkinType || null,
+          detected_concerns: newScan.detectedConcerns || [],
+          image_url: imgUrl,
           recommended_routines: newScan.recommendedRoutines || null,
-        });
+          ai_model: newScan.aiModel || 'gemini-3.5-flash-lite',
+          ai_latency_ms: Math.max(0, Math.round(newScan.aiLatencyMs ?? 0)),
+          ai_confidence: Math.max(0, Math.min(100, Math.round(newScan.aiConfidence ?? 90))),
+          ai_status: newScan.aiStatus || 'Thành công',
+          ai_error_message: null,
+        };
+
+        await insertRowWithColumnFallback(
+          supabase,
+          'skin_scans',
+          fullPayload,
+          coreBasePayload,
+          'saveScanHistory'
+        );
       }
     } catch (err) {
-      console.warn('saveScanHistory sync warning:', err);
+      console.warn('[PureSkin DB] saveScanHistory sync warning:', err);
+    }
+  },
+
+  // 3b. Log Failed AI Scan to Supabase for Admin AI Monitoring (does not pollute local scan history)
+  async logFailedAiScan(params: {
+    aiModel: string;
+    aiLatencyMs: number;
+    errorMessage: string;
+    statusText?: string;
+  }) {
+    try {
+      const uid = await this.getActiveUserId();
+      const supabase = getSupabase();
+      if (!uid || !supabase || !isSupabaseConfigured()) return;
+
+      const coreFailedPayload = {
+        user_id: uid,
+        overall_score: 0,
+        status_text: params.statusText || 'Lỗi phân tích AI',
+        hydration_score: 0,
+        hydration_text: 'Lỗi AI',
+        uv_damage_score: 0,
+        uv_damage_text: 'Lỗi AI',
+        elasticity_score: 0,
+        elasticity_text: 'Lỗi AI',
+        pores_score: 0,
+        pores_text: 'Lỗi AI',
+        wrinkles_score: 0,
+        wrinkles_text: 'Lỗi AI',
+        redness_score: 0,
+        redness_text: 'Lỗi AI',
+        pigmentation_score: 0,
+        pigmentation_text: 'Lỗi AI',
+        ai_insight: '',
+      };
+
+      const fullFailedPayload = {
+        ...coreFailedPayload,
+        detected_skin_type: 'Chưa xác định',
+        detected_concerns: [],
+        image_url: null,
+        ai_model: params.aiModel,
+        ai_latency_ms: Math.max(0, Math.round(params.aiLatencyMs)),
+        ai_confidence: 0,
+        ai_status: 'Lỗi AI',
+        ai_error_message: params.errorMessage.slice(0, 500),
+      };
+
+      await insertRowWithColumnFallback(
+        supabase,
+        'skin_scans',
+        fullFailedPayload,
+        coreFailedPayload,
+        'logFailedAiScan'
+      );
+    } catch (err) {
+      console.warn('[PureSkin DB] logFailedAiScan warning:', err);
     }
   },
 
@@ -390,7 +576,7 @@ export const databaseService = {
     }
   },
 
-  // 5. Save Journals (Local + Supabase)
+  // 5. Save Journals (Local + Supabase with PGRST204-safe fallback for tags/photo_url/iso_date)
   async saveJournals(journals: JournalRecord[], newEntry?: JournalRecord) {
     try {
       const uid = await this.getActiveUserId();
@@ -400,21 +586,66 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured() && newEntry) {
-        await supabase.from('journal_entries').insert({
+        const corePayload = {
           user_id: uid,
           entry_date: newEntry.date,
           skin_condition: newEntry.skinCondition,
           note: newEntry.note,
           water_intake: newEntry.waterIntake,
           sleep_hours: newEntry.sleepHours,
-        });
+        };
+        const fullPayload = {
+          ...corePayload,
+          tags: newEntry.tags || [],
+          photo_url: extractImageUriString(newEntry.photoUri),
+          iso_date: newEntry.isoDate || new Date().toISOString().slice(0, 10),
+        };
+        await insertRowWithColumnFallback(
+          supabase,
+          'journal_entries',
+          fullPayload,
+          corePayload,
+          'saveJournals'
+        );
       }
     } catch (err) {
       console.warn('saveJournals sync warning:', err);
     }
   },
 
-  // 6. Save Shelf Products (Local + Supabase)
+  // 5b. Save Routine Compliance Logs (Local + Supabase routine_compliance_logs)
+  async saveComplianceLogs(logs: RoutineComplianceLog[], updatedLog?: RoutineComplianceLog) {
+    try {
+      const uid = await this.getActiveUserId();
+      if (!uid) return;
+
+      await AsyncStorage.setItem(getScopedKey(uid, 'compliance'), JSON.stringify(logs));
+
+      const supabase = getSupabase();
+      if (supabase && isSupabaseConfigured() && updatedLog) {
+        const { error } = await supabase.from('routine_compliance_logs').upsert(
+          {
+            user_id: uid,
+            log_date: updatedLog.date,
+            morning_done: updatedLog.morningDone,
+            night_done: updatedLog.nightDone,
+            completed_steps: updatedLog.completedSteps,
+            total_steps: updatedLog.totalSteps,
+            note: updatedLog.note || null,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,log_date' }
+        );
+        if (error) {
+          console.warn('[PureSkin DB] saveComplianceLogs warning:', error.message);
+        }
+      }
+    } catch (err) {
+      console.warn('saveComplianceLogs sync warning:', err);
+    }
+  },
+
+  // 6. Save Shelf Products (Local + Supabase with PGRST204-safe fallback for note/image_url/actives)
   async saveShelfProducts(products: ProductItem[], newProduct?: ProductItem) {
     try {
       const uid = await this.getActiveUserId();
@@ -424,7 +655,7 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured() && newProduct) {
-        await supabase.from('shelf_products').insert({
+        const corePayload = {
           user_id: uid,
           name: newProduct.name,
           brand: newProduct.brand,
@@ -434,14 +665,53 @@ export const databaseService = {
           icon_name: newProduct.iconName,
           expiry_days: newProduct.expiryDays,
           ewg_score: newProduct.ewgScore,
-        });
+        };
+        const fullPayload = {
+          ...corePayload,
+          note: newProduct.note || null,
+          image_url: extractImageUriString(newProduct.image),
+          step_type: newProduct.stepType || null,
+          active_ingredients: newProduct.activeIngredients || [],
+          inci_list: newProduct.inciList || null,
+        };
+        await insertRowWithColumnFallback(
+          supabase,
+          'shelf_products',
+          fullPayload,
+          corePayload,
+          'saveShelfProducts'
+        );
       }
     } catch (err) {
       console.warn('saveShelfProducts sync warning:', err);
     }
   },
 
-  // 7. Save Chat Messages (Local + Supabase)
+  // 6b. Update Shelf Product Note (Local + Supabase)
+  async updateShelfProductNote(products: ProductItem[], product: ProductItem, note: string) {
+    try {
+      const uid = await this.getActiveUserId();
+      if (!uid) return;
+
+      await AsyncStorage.setItem(getScopedKey(uid, 'shelf'), JSON.stringify(products));
+
+      const supabase = getSupabase();
+      if (supabase && isSupabaseConfigured()) {
+        const { error } = await supabase
+          .from('shelf_products')
+          .update({ note: note || null })
+          .eq('user_id', uid)
+          .eq('name', product.name);
+        if (error) {
+          console.warn('[PureSkin DB] updateShelfProductNote warning:', error.message);
+        }
+      }
+    } catch (err) {
+      console.warn('updateShelfProductNote sync warning:', err);
+    }
+  },
+
+  // 7. Save Chat Messages & Sessions (Local + Supabase)
   async saveChatMessages(messages: ChatMessage[], newMessage?: ChatMessage) {
     try {
       const uid = await this.getActiveUserId();
@@ -451,16 +721,75 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured() && newMessage) {
-        await supabase.from('chat_messages').insert({
+        const corePayload = {
           user_id: uid,
           sender: newMessage.sender,
           text: newMessage.text,
           bullet_points: newMessage.bulletPoints || null,
           options: newMessage.options || null,
-        });
+        };
+        const isUuid =
+          typeof newMessage.sessionId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            newMessage.sessionId
+          );
+        const fullPayload = isUuid
+          ? { ...corePayload, session_id: newMessage.sessionId }
+          : corePayload;
+        await insertRowWithColumnFallback(
+          supabase,
+          'chat_messages',
+          fullPayload,
+          corePayload,
+          'saveChatMessages'
+        );
       }
     } catch (err) {
       console.warn('saveChatMessages sync warning:', err);
+    }
+  },
+
+  async saveChatSessions(sessions: ChatSessionSummary[], activeSession?: ChatSessionSummary) {
+    try {
+      const uid = await this.getActiveUserId();
+      if (!uid) return;
+
+      await AsyncStorage.setItem(getScopedKey(uid, 'chat_sessions'), JSON.stringify(sessions));
+
+      const supabase = getSupabase();
+      if (supabase && isSupabaseConfigured() && activeSession) {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          activeSession.id
+        );
+        if (isUuid) {
+          const { error } = await supabase.from('chat_sessions').upsert({
+            id: activeSession.id,
+            user_id: uid,
+            title: activeSession.title,
+            message_count: activeSession.messageCount,
+            updated_at: new Date().toISOString(),
+          });
+          if (error) {
+            console.warn('[PureSkin DB] saveChatSessions warning:', error.message);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('saveChatSessions sync warning:', err);
+    }
+  },
+
+  async deleteChatSessionRemote(sessionId: string) {
+    try {
+      const uid = await this.getActiveUserId();
+      const supabase = getSupabase();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        sessionId
+      );
+      if (!uid || !supabase || !isSupabaseConfigured() || !isUuid) return;
+      await supabase.from('chat_sessions').delete().eq('id', sessionId).eq('user_id', uid);
+    } catch (err) {
+      console.warn('deleteChatSessionRemote warning:', err);
     }
   },
 
@@ -542,7 +871,10 @@ export const databaseService = {
       }
 
       if (scansRes.data && scansRes.data.length > 0) {
-        result.scans = scansRes.data.map((row: any) => ({
+        const validRows = scansRes.data.filter(
+          (row: any) => row.ai_status !== 'Lỗi AI' && Number(row.overall_score) > 0
+        );
+        result.scans = validRows.map((row: any) => ({
           id: row.id,
           date: new Date(row.created_at).toLocaleDateString('vi-VN'),
           time: new Date(row.created_at).toLocaleTimeString('vi-VN', {
@@ -553,9 +885,10 @@ export const databaseService = {
           statusText: row.status_text,
           detectedSkinType: row.detected_skin_type || undefined,
           detectedConcerns: row.detected_concerns || undefined,
-          imageUri: row.image_url
-            ? { uri: row.image_url }
-            : require('../assets/images/result_face.png'),
+          imageUri: resolveImageSource(
+            row.image_url,
+            require('../assets/images/result_face.png')
+          ),
           metrics: {
             hydration: { score: row.hydration_score, text: row.hydration_text },
             uvDamage: { score: row.uv_damage_score, text: row.uv_damage_text },
@@ -566,6 +899,10 @@ export const databaseService = {
             pigmentation: { score: row.pigmentation_score, text: row.pigmentation_text },
           },
           aiInsight: row.ai_insight,
+          aiModel: row.ai_model || undefined,
+          aiLatencyMs: typeof row.ai_latency_ms === 'number' ? row.ai_latency_ms : undefined,
+          aiConfidence: typeof row.ai_confidence === 'number' ? row.ai_confidence : undefined,
+          aiStatus: row.ai_status || undefined,
           recommendedRoutines: row.recommended_routines || undefined,
         }));
       }
@@ -605,10 +942,15 @@ export const databaseService = {
         result.journals = journalsRes.data.map((row: any) => ({
           id: row.id,
           date: row.entry_date,
+          isoDate:
+            row.iso_date ||
+            (row.created_at ? String(row.created_at).slice(0, 10) : undefined),
           skinCondition: row.skin_condition,
           note: row.note,
           waterIntake: Number(row.water_intake) || 2.0,
           sleepHours: Number(row.sleep_hours) || 7.5,
+          tags: Array.isArray(row.tags) ? row.tags : [],
+          photoUri: row.photo_url ? resolveImageSource(row.photo_url) : undefined,
         }));
       }
 
@@ -623,12 +965,23 @@ export const databaseService = {
           iconName: row.icon_name,
           expiryDays: Number(row.expiry_days) || 180,
           ewgScore: Number(row.ewg_score) || 1,
+          note: row.note || undefined,
+          image: row.image_url || undefined,
+          stepType: row.step_type || undefined,
+          activeIngredients: Array.isArray(row.active_ingredients)
+            ? row.active_ingredients
+            : undefined,
+          inciList: row.inci_list || undefined,
+          addedDate: row.created_at
+            ? new Date(row.created_at).toLocaleDateString('vi-VN')
+            : undefined,
         }));
       }
 
       if (chatRes.data && chatRes.data.length > 0) {
         result.chat = chatRes.data.map((row: any) => ({
           id: row.id,
+          sessionId: row.session_id || undefined,
           sender: row.sender,
           text: row.text,
           timestamp: new Date(row.created_at).toLocaleTimeString('vi-VN', {
@@ -640,10 +993,147 @@ export const databaseService = {
         }));
       }
 
+      // Optional P3 tables (safe if p3_features_migration.sql not yet run)
+      try {
+        const compRes = await supabase
+          .from('routine_compliance_logs')
+          .select('*')
+          .eq('user_id', uid)
+          .order('log_date', { ascending: false })
+          .limit(90);
+        if (!compRes.error && Array.isArray(compRes.data) && compRes.data.length > 0) {
+          (result as any).complianceLogs = compRes.data.map((r: any) => ({
+            id: String(r.id),
+            date: String(r.log_date),
+            morningDone: Boolean(r.morning_done),
+            nightDone: Boolean(r.night_done),
+            completedSteps: Number(r.completed_steps) || 0,
+            totalSteps: Number(r.total_steps) || 0,
+            note: r.note || undefined,
+          }));
+        }
+      } catch {
+        // Ignore if table not created yet
+      }
+
+      try {
+        const sessRes = await supabase
+          .from('chat_sessions')
+          .select('*')
+          .eq('user_id', uid)
+          .order('updated_at', { ascending: false })
+          .limit(30);
+        if (!sessRes.error && Array.isArray(sessRes.data) && sessRes.data.length > 0) {
+          const msgs = result.chat || [];
+          (result as any).chatSessions = sessRes.data.map((s: any) => {
+            const sMsgs = msgs.filter(m => m.sessionId === s.id);
+            return {
+              id: String(s.id),
+              title: String(s.title || 'Hội thoại AI'),
+              updatedAt: String(s.updated_at || s.created_at || new Date().toISOString()),
+              messageCount: Math.max(Number(s.message_count) || 0, sMsgs.length),
+              messages: sMsgs,
+            };
+          });
+        }
+      } catch {
+        // Ignore if table not created yet
+      }
+
       return result;
     } catch (err) {
       console.warn('pullFromSupabase warning:', err);
       return null;
     }
+  },
+  // 10. Fetch Live Public Catalog (Products & Ingredients managed in Web Admin)
+  async fetchActiveCatalogFromSupabase(): Promise<{
+    products: ProductItem[] | null;
+    ingredients: import('../types').Ingredient[] | null;
+  }> {
+    const supabase = getSupabase();
+    if (!supabase || !isSupabaseConfigured()) {
+      return { products: null, ingredients: null };
+    }
+
+    let products: ProductItem[] | null = null;
+    let ingredients: import('../types').Ingredient[] | null = null;
+
+    try {
+      const { data: prodRows, error: prodErr } = await supabase
+        .from('admin_catalog_products')
+        .select('*')
+        .eq('is_active', true)
+        .order('created_at', { ascending: false });
+
+      if (!prodErr && Array.isArray(prodRows) && prodRows.length > 0) {
+        products = prodRows.map((r: any) => {
+          const actives = Array.isArray(r.active_ingredients) ? r.active_ingredients : [];
+          return {
+            id: String(r.id),
+            name: String(r.name || ''),
+            brand: String(r.brand || 'PureSkin'),
+            price: String(r.price || '0đ'),
+            rating: 4.8,
+            category:
+              r.category === 'sunscreen' || r.category === 'makeup'
+                ? r.category
+                : 'skincare',
+            iconName: r.category === 'sunscreen' ? 'sunny-outline' : 'water-outline',
+            expiryDays: 180,
+            ewgScore: Number(r.ewg_score ?? 1),
+            stepType: r.step_type ? String(r.step_type) : undefined,
+            activeIngredients: actives,
+            suitableFor: r.suitable_for ? String(r.suitable_for) : undefined,
+            inciList: actives.length > 0 ? actives.join(', ') : undefined,
+          };
+        });
+      }
+    } catch (err) {
+      console.warn('[PureSkin DB] fetchActiveCatalog products fallback:', err);
+    }
+
+    try {
+      let ingRes = await supabase
+        .from('ingredients_catalog')
+        .select('*')
+        .eq('is_active', true)
+        .order('name', { ascending: true });
+
+      if (ingRes.error && extractMissingColumnName(ingRes.error)) {
+        ingRes = await supabase
+          .from('ingredients_catalog')
+          .select('*')
+          .order('name', { ascending: true });
+      }
+
+      if (!ingRes.error && Array.isArray(ingRes.data) && ingRes.data.length > 0) {
+        ingredients = ingRes.data.map((r: any) => {
+          const rawRating = String(r.ewg_rating || r.rating || 'safe').toLowerCase();
+          const ewgRating: 'safe' | 'caution' | 'warning' =
+            rawRating === 'warning' || rawRating === 'high'
+              ? 'warning'
+              : rawRating === 'caution' || rawRating === 'moderate'
+              ? 'caution'
+              : 'safe';
+          return {
+            id: String(r.id),
+            name: String(r.name || ''),
+            vietnameseName: String(r.vietnamese_name || r.name || ''),
+            benefits: String(r.benefits || r.function_desc || ''),
+            ewgRating,
+            phRange: String(r.ph_range || '5.0 - 6.0'),
+            description: String(r.description || r.benefits || ''),
+            howToUse: String(r.how_to_use || 'Sử dụng đều đặn sáng/tối theo hướng dẫn sản phẩm.'),
+            synergy: Array.isArray(r.synergy) ? r.synergy : [],
+            conflicts: Array.isArray(r.conflicts) ? r.conflicts : [],
+          };
+        });
+      }
+    } catch (err) {
+      console.warn('[PureSkin DB] fetchActiveCatalog ingredients fallback:', err);
+    }
+
+    return { products, ingredients };
   },
 };

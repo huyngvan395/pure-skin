@@ -79,6 +79,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
                 styles.tabLabel,
                 isActive ? styles.tabLabelActive : styles.tabLabelInactive,
               ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
             >
               {tab.label}
             </Text>

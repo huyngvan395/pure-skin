@@ -10,6 +10,8 @@ interface HeaderProps {
   subtitle?: string;
   onBack?: () => void;
   rightAction?: React.ReactNode;
+  align?: 'center' | 'left';
+  showBorder?: boolean;
   style?: ViewStyle;
 }
 
@@ -18,34 +20,55 @@ export const Header: React.FC<HeaderProps> = ({
   subtitle,
   onBack,
   rightAction,
+  align = 'center',
+  showBorder = true,
   style,
 }) => {
+  const isCentered = align === 'center';
+
   return (
-    <View style={[styles.container, style]}>
-      <View style={styles.leftContainer}>
-        {onBack && (
-          <TouchableOpacity 
-            onPress={onBack} 
+    <View style={[styles.container, showBorder && styles.bordered, style]}>
+      <View style={[styles.sideSlot, styles.leftSlot]}>
+        {onBack ? (
+          <TouchableOpacity
+            onPress={onBack}
             style={styles.backButton}
+            activeOpacity={0.75}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
-            <Ionicons name="arrow-back" size={22} color={colors.text.secondary} />
+            <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
           </TouchableOpacity>
-        )}
-        {title && (
-          <View style={styles.titleContainer}>
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-            {subtitle && (
-              <Text style={styles.subtitle} numberOfLines={1}>
-                {subtitle}
-              </Text>
-            )}
-          </View>
+        ) : (
+          isCentered && rightAction ? <View style={styles.placeholderSlot} /> : null
         )}
       </View>
-      {rightAction && <View style={styles.rightContainer}>{rightAction}</View>}
+
+      {title && (
+        <View style={[styles.titleContainer, isCentered && styles.titleCentered]}>
+          <Text
+            style={[styles.title, isCentered && styles.textCentered]}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          {subtitle && (
+            <Text
+              style={[styles.subtitle, isCentered && styles.textCentered]}
+              numberOfLines={1}
+            >
+              {subtitle}
+            </Text>
+          )}
+        </View>
+      )}
+
+      <View style={[styles.sideSlot, styles.rightSlot]}>
+        {rightAction ? (
+          rightAction
+        ) : (
+          isCentered && onBack ? <View style={styles.placeholderSlot} /> : null
+        )}
+      </View>
     </View>
   );
 };
@@ -59,10 +82,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.screenPadding,
     backgroundColor: colors.background.white,
   },
-  leftContainer: {
+  bordered: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.subtle,
+  },
+  sideSlot: {
+    minWidth: 36,
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+  },
+  leftSlot: {
+    justifyContent: 'flex-start',
+  },
+  rightSlot: {
+    justifyContent: 'flex-end',
+  },
+  placeholderSlot: {
+    width: 36,
+    height: 36,
   },
   backButton: {
     width: 36,
@@ -71,26 +108,28 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.subtle,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.md,
   },
   titleContainer: {
     flex: 1,
+    paddingHorizontal: 8,
+  },
+  titleCentered: {
+    alignItems: 'center',
   },
   title: {
-    fontSize: typography.size.lg,
+    fontSize: 17,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
+    color: colors.text.primary,
+  },
+  textCentered: {
+    textAlign: 'center',
   },
   subtitle: {
-    fontSize: typography.size.sm,
+    fontSize: typography.size.xs,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,
-    marginTop: 2,
-  },
-  rightContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    marginTop: 1,
   },
 });
 

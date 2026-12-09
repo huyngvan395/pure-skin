@@ -39,3 +39,11 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Ngữ cảnh đồng bộ PureSkin
+- **Figma Design:** https://www.figma.com/design/3sv8GKjoGGNYViu45DAGqO/PureSkin
+  - Page Mobile App: `Digital Design` (`0:1`)
+  - Page Web Admin: `Admin Dashboard` (`2485:2316`)
+- **Báo cáo đối chiếu hiện tại:** Đọc `AUDIT_FIGMA_VS_APP.md` trước khi sửa bất kỳ màn hình nào.
+- **Design Tokens:** Primary Mint `#55DBBA`, Teal `#0D9488`, Soft Mint `#E6FDF8`, Canvas `#F8FAFC`, Text `#111827`, Font `Inter`.
+- **AI Model:** Dùng `gemini-3.5-flash-lite` (cloud-only, không fallback điểm giả).

@@ -19,9 +19,12 @@ import { ProductImage } from '../components/common/ProductImage';
 import { useApp } from '../store/AppContext';
 import { IngredientLibraryModal } from './IngredientLibraryModal';
 import { ProductShelfModal } from './ProductShelfModal';
+import { ProductDetailModal } from './ProductDetailModal';
+import { resolveImageSource } from '../utils/imageSource';
+import { ProductItem } from '../types';
 
 export const ExploreScreen: React.FC = () => {
-  const { articles, setSelectedArticle, shelfProducts } = useApp();
+  const { articles, setSelectedArticle, shelfProducts, catalogProducts } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('Tất cả');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -29,6 +32,7 @@ export const ExploreScreen: React.FC = () => {
   const [showIngredientLibrary, setShowIngredientLibrary] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<'scanner' | 'dictionary'>('scanner');
   const [showShelf, setShowShelf] = useState<boolean>(false);
+  const [selectedCatalogProduct, setSelectedCatalogProduct] = useState<ProductItem | null>(null);
 
   const categories = ['Tất cả', 'Chăm sóc da', 'Chu trình', 'Thành phần', 'Sản phẩm'];
 
@@ -101,13 +105,22 @@ export const ExploreScreen: React.FC = () => {
             activeOpacity={0.8}
           >
             <View style={[styles.toolIconBox, { backgroundColor: '#E6FDF8' }]}>
-              <Ionicons name="library-outline" size={20} color="#0D9488" />
+              <Ionicons name="library-outline" size={17} color="#0D9488" />
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.toolTitle}>Từ điển thành phần</Text>
-              <Text style={styles.toolSub}>EWG, độ pH & tương thích</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={styles.toolTitle}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
+                Từ điển hoạt chất
+              </Text>
+              <Text style={styles.toolSub} numberOfLines={1}>
+                EWG & độ pH
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+            <Ionicons name="chevron-forward" size={15} color={colors.primary} />
           </TouchableOpacity>
 
           <TouchableOpacity 
@@ -116,13 +129,22 @@ export const ExploreScreen: React.FC = () => {
             activeOpacity={0.8}
           >
             <View style={[styles.toolIconBox, { backgroundColor: '#FDF2F8' }]}>
-              <Ionicons name="cube-outline" size={20} color="#DB2777" />
+              <Ionicons name="cube-outline" size={17} color="#DB2777" />
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.toolTitle}>Kệ của tôi ({shelfProducts.length})</Text>
-              <Text style={styles.toolSub}>Sản phẩm thực tế & xung đột</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={styles.toolTitle}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
+                Kệ của tôi ({shelfProducts.length})
+              </Text>
+              <Text style={styles.toolSub} numberOfLines={1}>
+                Sản phẩm & AI
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color="#DB2777" />
+            <Ionicons name="chevron-forward" size={15} color="#DB2777" />
           </TouchableOpacity>
         </View>
 
@@ -139,14 +161,11 @@ export const ExploreScreen: React.FC = () => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.realProductsScroll}
           >
-            {shelfProducts.slice(0, 6).map(prod => (
+            {(catalogProducts.length > 0 ? catalogProducts : shelfProducts).slice(0, 8).map(prod => (
               <TouchableOpacity
                 key={prod.id}
                 style={styles.realProdCard}
-                onPress={() => {
-                  setLibraryInitialTab('scanner');
-                  setShowIngredientLibrary(true);
-                }}
+                onPress={() => setSelectedCatalogProduct(prod)}
                 activeOpacity={0.85}
               >
                 <ProductImage
@@ -198,12 +217,15 @@ export const ExploreScreen: React.FC = () => {
             </Text>
 
             <View style={styles.authorRow}>
-              {featured.authorImage && (
-                <Image 
-                  source={featured.authorImage} 
-                  style={styles.authorAvatar} 
-                />
-              )}
+              {(() => {
+                const featuredAuthorSource = resolveImageSource(featured.authorImage);
+                return featuredAuthorSource ? (
+                  <Image 
+                    source={featuredAuthorSource} 
+                    style={styles.authorAvatar} 
+                  />
+                ) : null;
+              })()}
               <Text style={styles.authorName}>{featured.author}</Text>
             </View>
           </LinearGradient>
@@ -249,11 +271,16 @@ export const ExploreScreen: React.FC = () => {
               onPress={() => setSelectedArticle(article)}
               style={styles.articleCard}
             >
-              <Image 
-                source={article.image} 
-                style={styles.articleImage} 
-                resizeMode="cover"
-              />
+              {(() => {
+                const articleImgSource = resolveImageSource(article.image);
+                return articleImgSource ? (
+                  <Image 
+                    source={articleImgSource} 
+                    style={styles.articleImage} 
+                    resizeMode="cover"
+                  />
+                ) : null;
+              })()}
 
               <View style={styles.articleInfo}>
                 <Badge 
@@ -267,12 +294,15 @@ export const ExploreScreen: React.FC = () => {
 
                 <View style={styles.articleMetaRow}>
                   <View style={styles.authorMeta}>
-                    {article.authorImage && (
-                      <Image 
-                        source={article.authorImage} 
-                        style={styles.miniAuthorImg} 
-                      />
-                    )}
+                    {(() => {
+                      const miniAuthorSource = resolveImageSource(article.authorImage);
+                      return miniAuthorSource ? (
+                        <Image 
+                          source={miniAuthorSource} 
+                          style={styles.miniAuthorImg} 
+                        />
+                      ) : null;
+                    })()}
                     <Text style={styles.miniAuthorName}>{article.author}</Text>
                   </View>
                   <Text style={styles.miniReadTime}>{article.readTime}</Text>
@@ -294,6 +324,12 @@ export const ExploreScreen: React.FC = () => {
       <ProductShelfModal
         visible={showShelf}
         onClose={() => setShowShelf(false)}
+      />
+
+      <ProductDetailModal
+        visible={Boolean(selectedCatalogProduct)}
+        product={selectedCatalogProduct}
+        onClose={() => setSelectedCatalogProduct(null)}
       />
     </ScreenContainer>
   );
@@ -413,11 +449,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   realProdName: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: typography.fontFamily.bold,
     color: colors.text.secondary,
-    height: 30,
-    lineHeight: 15,
+    minHeight: 36,
+    lineHeight: 17,
+    paddingBottom: 2,
     marginTop: 2,
   },
   realProdBottom: {
@@ -453,25 +490,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: colors.background.subtle,
     borderRadius: borderRadius.lg,
-    padding: spacing.sm,
+    paddingHorizontal: 9,
+    paddingVertical: 10,
     borderWidth: 1,
     borderColor: colors.border.light,
   },
   toolIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.xs,
+    marginRight: 7,
+    flexShrink: 0,
   },
   toolTitle: {
-    fontSize: typography.size.xs,
+    fontSize: 12.5,
+    lineHeight: 16,
     fontFamily: typography.fontFamily.bold,
     color: colors.text.secondary,
   },
   toolSub: {
-    fontSize: 9,
+    fontSize: 10,
+    lineHeight: 14,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,
     marginTop: 1,

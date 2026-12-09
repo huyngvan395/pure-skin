@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, Image, StyleSheet, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { resolveImageSource } from '../../utils/imageSource';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
@@ -28,7 +29,7 @@ export const PRODUCT_PROFILES: Record<string, ProductVisualProfile> = {
     bottleColor: '#FFFFFF',
     capColor: '#2E7D32',
     photoUrl:
-      'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=400&q=80',
+      'https://images.unsplash.com/photo-1556228578-0d85b1a4d571?auto=format&fit=crop&w=400&q=80',
     iconName: 'water',
   },
   effaclar: {
@@ -132,7 +133,7 @@ export const PRODUCT_PROFILES: Record<string, ProductVisualProfile> = {
     bottleColor: '#0EA5E9',
     capColor: '#FFFFFF',
     photoUrl:
-      'https://images.unsplash.com/photo-1567928815117-64f339f4f4f7?auto=format&fit=crop&w=400&q=80',
+      'https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?auto=format&fit=crop&w=400&q=80',
     iconName: 'water',
   },
   klairs: {
@@ -145,7 +146,7 @@ export const PRODUCT_PROFILES: Record<string, ProductVisualProfile> = {
     bottleColor: '#78350F',
     capColor: '#451A03',
     photoUrl:
-      'https://images.unsplash.com/photo-1556228722-d0b71946eb25?auto=format&fit=crop&w=400&q=80',
+      'https://images.unsplash.com/photo-1612817288484-6f916006741a?auto=format&fit=crop&w=400&q=80',
     iconName: 'flask',
   },
 };
@@ -196,13 +197,21 @@ export const resolveProductPhotoUrl = (
   productName?: string,
   category?: string
 ): any => {
-  if (imageUri) {
-    if (typeof imageUri === 'string' && imageUri.trim().length > 0) {
-      return { uri: imageUri };
+  // Guard against legacy broken/wrong Unsplash URLs persisted in older DB rows
+  if (typeof imageUri === 'string') {
+    if (imageUri.includes('photo-1556228578-8c89e6adf883')) {
+      return { uri: PRODUCT_PROFILES.cerave.photoUrl };
     }
-    if (typeof imageUri === 'number' || (typeof imageUri === 'object' && imageUri.uri)) {
-      return imageUri;
+    if (imageUri.includes('photo-1567928815117-64f339f4f4f7')) {
+      return { uri: PRODUCT_PROFILES.neutrogena.photoUrl };
     }
+    if (imageUri.includes('photo-1556228722-d0b71946eb25')) {
+      return { uri: PRODUCT_PROFILES.klairs.photoUrl };
+    }
+  }
+  const safeSource = resolveImageSource(imageUri);
+  if (safeSource) {
+    return safeSource;
   }
 
   const profile = matchProductProfile(productName, undefined, category);

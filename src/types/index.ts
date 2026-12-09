@@ -44,6 +44,13 @@ export interface SkinMetric {
   icon: string;
 }
 
+export interface FaceRegionObservations {
+  forehead: string;
+  nose: string;
+  cheeks: string;
+  chin: string;
+}
+
 export interface ScanResult {
   id: string;
   date: string;
@@ -63,6 +70,11 @@ export interface ScanResult {
     pigmentation: { score: number; text: string };
   };
   aiInsight: string;
+  regionObservations?: FaceRegionObservations;
+  aiModel?: string;
+  aiLatencyMs?: number;
+  aiConfidence?: number;
+  aiStatus?: 'Thành công' | 'Đang xử lý' | 'Cảnh báo' | 'Lỗi AI';
   recommendedRoutines?: RoutinePlan[];
 }
 
@@ -108,6 +120,8 @@ export interface ProductItem {
   activeIngredients?: string[];
   suitableFor?: string;
   inciList?: string;
+  note?: string;
+  addedDate?: string;
 }
 
 export interface ParsedInciItem {
@@ -134,20 +148,74 @@ export interface ProductIngredientScanResult {
 export interface JournalRecord {
   id: string;
   date: string;
+  isoDate?: string; // YYYY-MM-DD
   skinCondition: 'Căng' | 'Da thường' | 'Kích ứng' | 'Dầu thừa' | 'Khô ráp';
   note: string;
   waterIntake: number; // liters
   sleepHours: number;
+  tags?: string[];
+  photoUri?: any;
 }
 
 export interface ChatMessage {
   id: string;
+  sessionId?: string;
   text: string;
   sender: 'ai' | 'user';
   timestamp: string;
   options?: string[];
   bulletPoints?: string[];
   recommendedProducts?: ProductItem[];
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messageCount: number;
+  messages: ChatMessage[];
+}
+
+export interface RoutineComplianceLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  morningDone: boolean;
+  nightDone: boolean;
+  completedSteps: number;
+  totalSteps: number;
+  note?: string;
+}
+
+export interface RoutineImportAnalysisItem {
+  productName: string;
+  recommendedSlot: 'morning' | 'night' | 'both';
+  status: 'safe' | 'caution' | 'conflict';
+  feedback: string;
+}
+
+export interface RoutineImportAnalysisResult {
+  scoreOutOf10: number;
+  issueCount: number;
+  summary: string;
+  items: RoutineImportAnalysisItem[];
+  missingEssentials: string[];
+}
+
+export interface ShelfAiAnalysisItem {
+  productName: string;
+  brand: string;
+  status: 'safe' | 'caution' | 'conflict';
+  verdict: string;
+}
+
+export interface ShelfAiAnalysisResult {
+  compatibilityScore: number;
+  conflictCount: number;
+  summary: string;
+  items: ShelfAiAnalysisItem[];
+  duplicates: string[];
+  safeOrderMorning: string[];
+  safeOrderNight: string[];
 }
 
 export interface UserProfile {
@@ -159,6 +227,9 @@ export interface UserProfile {
   joinedDate: string;
   location: string;
   avatar: any;
+  gender?: string;
+  birthYear?: string;
+  sensitivity?: 'Thấp' | 'Trung bình' | 'Cao';
 }
 
 export type RootScreen = 
@@ -170,6 +241,7 @@ export type RootScreen =
   | 'main' 
   | 'camera_scan' 
   | 'scan_result' 
+  | 'heatmap'
   | 'compare_scans'
   | 'history_list'
   | 'chat';

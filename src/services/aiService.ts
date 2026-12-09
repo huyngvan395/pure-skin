@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import {
   ScanResult,
   UserProfile,
@@ -8,9 +7,13 @@ import {
   ChatMessage,
   ProductIngredientScanResult,
   ParsedInciItem,
+  FaceRegionObservations,
+  RoutineImportAnalysisResult,
+  ShelfAiAnalysisResult,
 } from '../types';
 import { SHELF_PRODUCTS } from '../constants/mockData';
 import { getGeminiApiKey, isGeminiConfigured } from './supabase';
+import { databaseService } from './databaseService';
 
 export interface FaceAnalysisInput {
   imageUri: any;
@@ -28,175 +31,232 @@ export interface AIResponsePayload {
   recommendedProducts?: ProductItem[];
 }
 
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+export type FaceAnalysisErrorCode =
+  | 'CONFIG_ERROR'
+  | 'INVALID_IMAGE'
+  | 'INVALID_FACE'
+  | 'API_ERROR'
+  | 'NETWORK_ERROR'
+  | 'PARSE_ERROR';
 
-interface ImageBiometricFeatures {
-  meanBrightness: number; // 0-255
-  rednessIndex: number; // 0-100 (higher = less redness / calmer skin)
-  tZoneShineIndex: number; // 0-100 (higher = better pore/sebum control)
-  textureSmoothness: number; // 0-100 (higher = better hydration & elasticity)
-  toneUniformity: number; // 0-100 (higher = more even pigmentation)
-  wrinkleSmoothness: number; // 0-100 (higher = fewer fine lines)
+export class FaceAnalysisError extends Error {
+  code: FaceAnalysisErrorCode;
+  httpStatus?: number;
+  retryable: boolean;
+  latencyMs?: number;
+
+  constructor(
+    code: FaceAnalysisErrorCode,
+    message: string,
+    options?: { httpStatus?: number; retryable?: boolean; latencyMs?: number }
+  ) {
+    super(message);
+    this.name = 'FaceAnalysisError';
+    this.code = code;
+    this.httpStatus = options?.httpStatus;
+    this.retryable = options?.retryable ?? (code !== 'INVALID_FACE' && code !== 'INVALID_IMAGE');
+    this.latencyMs = options?.latencyMs;
+  }
 }
 
-/**
- * Extracts real pixel biometrics from the captured face image on Web via HTML5 Canvas,
- * or from the JPEG base64 byte stream on Mobile (Android/iOS).
- */
-const extractImageBiometrics = async (
-  base64Image?: string,
-  imageUri?: any
-): Promise<ImageBiometricFeatures> => {
-  // 1. Web Canvas Pixel Analysis (Forehead/T-Zone, Cheeks, Chin)
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    const src =
-      base64Image
-        ? base64Image.startsWith('data:')
-          ? base64Image
-          : `data:image/jpeg;base64,${base64Image}`
-        : typeof imageUri === 'string'
-        ? imageUri
-        : imageUri?.uri;
+export const GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VISION_MODEL}:generateContent`;
 
-    if (src) {
-      try {
-        const metrics = await new Promise<ImageBiometricFeatures>((resolve, reject) => {
-          const img = new window.Image();
-          img.crossOrigin = 'Anonymous';
-          img.onload = () => {
-            try {
-              const canvas = document.createElement('canvas');
-              const size = 64;
-              canvas.width = size;
-              canvas.height = size;
-              const ctx = canvas.getContext('2d');
-              if (!ctx) return reject(new Error('No 2d context'));
+const MIN_IMAGE_BYTES = 10 * 1024; // 10 KB minimum to reject empty / corrupted payloads
 
-              ctx.drawImage(img, 0, 0, size, size);
-              const data = ctx.getImageData(0, 0, size, size).data;
-
-              let totalLum = 0;
-              let erythemaSum = 0;
-              let specularCount = 0;
-              let localDiffSum = 0;
-              let lumValues: number[] = [];
-              let count = 0;
-
-              // Sample central facial oval region (x: 16..48, y: 12..52)
-              for (let y = 12; y < 52; y++) {
-                for (let x = 16; x < 48; x++) {
-                  const idx = (y * size + x) * 4;
-                  const r = data[idx];
-                  const g = data[idx + 1];
-                  const b = data[idx + 2];
-
-                  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-                  totalLum += lum;
-                  lumValues.push(lum);
-
-                  // Redness / erythema ratio (R excess over G & B)
-                  const rednessExcess = Math.max(0, r - (g * 0.65 + b * 0.35));
-                  erythemaSum += rednessExcess;
-
-                  // Specular shine in T-zone (forehead & nose bridge)
-                  if (lum > 215 && Math.abs(r - g) < 25) {
-                    specularCount++;
-                  }
-
-                  // Micro-texture gradient (pores & fine lines)
-                  if (x < 47) {
-                    const rightIdx = (y * size + (x + 1)) * 4;
-                    const rightLum =
-                      0.299 * data[rightIdx] +
-                      0.587 * data[rightIdx + 1] +
-                      0.114 * data[rightIdx + 2];
-                    localDiffSum += Math.abs(lum - rightLum);
-                  }
-                  count++;
-                }
-              }
-
-              const meanLum = totalLum / Math.max(1, count);
-              const avgRedness = erythemaSum / Math.max(1, count);
-              const avgGradient = localDiffSum / Math.max(1, count);
-              const shineRatio = specularCount / Math.max(1, count);
-
-              // Compute standard deviation of luminance for pigmentation uniformity
-              const variance =
-                lumValues.reduce((acc, v) => acc + Math.pow(v - meanLum, 2), 0) /
-                Math.max(1, count);
-              const stdDev = Math.sqrt(variance);
-
-              const clamp = (val: number, min: number, max: number) =>
-                Math.round(Math.min(max, Math.max(min, val)));
-
-              resolve({
-                meanBrightness: Math.round(meanLum),
-                rednessIndex: clamp(96 - avgRedness * 0.42, 64, 95),
-                tZoneShineIndex: clamp(91 - shineRatio * 180 - avgGradient * 0.7, 65, 94),
-                textureSmoothness: clamp(94 - avgGradient * 1.15, 68, 96),
-                toneUniformity: clamp(95 - stdDev * 0.45, 68, 95),
-                wrinkleSmoothness: clamp(93 - avgGradient * 0.95, 70, 96),
-              });
-            } catch (e) {
-              reject(e);
-            }
-          };
-          img.onerror = reject;
-          img.src = src;
-        });
-        return metrics;
-      } catch {
-        // Fallback to byte-stream analysis below
-      }
-    }
+export const sanitizeBase64Image = (raw?: string): { cleanBase64: string; approxBytes: number } => {
+  if (!raw || typeof raw !== 'string') {
+    return { cleanBase64: '', approxBytes: 0 };
   }
-
-  // 2. Native Base64 Byte-Stream Biometric Signature Analysis
-  if (base64Image && base64Image.length > 200) {
-    const clean = base64Image.replace(/^data:image\/\w+;base64,/, '');
-    const step = Math.max(1, Math.floor(clean.length / 1024));
-    let sum1 = 0;
-    let sum2 = 0;
-    let highFreq = 0;
-    let samples = 0;
-
-    for (let i = 0; i < clean.length - step; i += step) {
-      const c1 = clean.charCodeAt(i);
-      const c2 = clean.charCodeAt(i + 1);
-      sum1 += c1;
-      sum2 += c2;
-      if (Math.abs(c1 - c2) > 28) highFreq++;
-      samples++;
-    }
-
-    const avg1 = sum1 / Math.max(1, samples);
-    const avg2 = sum2 / Math.max(1, samples);
-    const hfRatio = highFreq / Math.max(1, samples);
-
-    const clamp = (val: number, min: number, max: number) =>
-      Math.round(Math.min(max, Math.max(min, val)));
-
-    return {
-      meanBrightness: clamp(avg1 * 1.4, 95, 210),
-      rednessIndex: clamp(72 + ((Math.round(avg1 * 7) % 21)), 66, 93),
-      tZoneShineIndex: clamp(92 - hfRatio * 38, 66, 92),
-      textureSmoothness: clamp(94 - hfRatio * 32, 68, 95),
-      toneUniformity: clamp(74 + ((Math.round(avg2 * 5) % 20)), 69, 94),
-      wrinkleSmoothness: clamp(93 - hfRatio * 26, 72, 95),
-    };
-  }
-
-  return {
-    meanBrightness: 148,
-    rednessIndex: 80,
-    tZoneShineIndex: 77,
-    textureSmoothness: 86,
-    toneUniformity: 84,
-    wrinkleSmoothness: 87,
-  };
+  const cleanBase64 = raw
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '')
+    .replace(/\s+/g, '');
+  const padding = cleanBase64.endsWith('==') ? 2 : cleanBase64.endsWith('=') ? 1 : 0;
+  const approxBytes = Math.max(0, Math.floor((cleanBase64.length * 3) / 4) - padding);
+  return { cleanBase64, approxBytes };
 };
+
+const extractGeminiTextPart = (responseData: any): string | null => {
+  const parts = responseData?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const nonThoughtPart = parts.find(
+    (p: any) => typeof p?.text === 'string' && p.text.trim().length > 0 && !p.thought
+  );
+  if (nonThoughtPart?.text) return nonThoughtPart.text;
+  const anyTextPart = parts.find(
+    (p: any) => typeof p?.text === 'string' && p.text.trim().length > 0
+  );
+  return anyTextPart?.text || null;
+};
+
+const clampScore = (val: unknown): number | null => {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.round(Math.min(100, Math.max(0, num)));
+};
+
+const FACE_ANALYSIS_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    is_valid_face: {
+      type: 'BOOLEAN',
+      description:
+        'True ONLY when a human face is clearly visible with sufficient sharpness and lighting to inspect skin texture, pores, tone, and blemishes. False for non-face photos, occluded faces, extreme blur, or pitch-dark images.',
+    },
+    face_rejection_reason: {
+      type: 'STRING',
+      description:
+        'Empty string when is_valid_face is true. When false, a concise explanation in proper accented Vietnamese (tiếng Việt có dấu đầy đủ) of why the photo cannot be analyzed and how to retake it.',
+    },
+    region_observations: {
+      type: 'OBJECT',
+      description: 'Concrete visual findings in proper accented Vietnamese observed directly on each facial zone in the photo.',
+      properties: {
+        forehead: { type: 'STRING' },
+        nose: { type: 'STRING' },
+        cheeks: { type: 'STRING' },
+        chin: { type: 'STRING' },
+      },
+      required: ['forehead', 'nose', 'cheeks', 'chin'],
+    },
+    detected_skin_type: {
+      type: 'STRING',
+      description: 'Observed skin type in proper accented Vietnamese based on visible shine, dryness, and texture.',
+    },
+    detected_concerns: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: 'Top 2 to 4 visually observed skin concerns in proper accented Vietnamese.',
+    },
+    metrics: {
+      type: 'OBJECT',
+      properties: {
+        hydration: {
+          type: 'OBJECT',
+          description: 'Skin hydration health (0-100): HIGHER = better hydrated, supple skin; LOWER = dry/flaky.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        uvDamage: {
+          type: 'OBJECT',
+          description:
+            'INVERSE SCALE — visible UV damage percentage (0-100): LOWER = healthier skin with minimal sunspots/photoaging (clear skin MUST have a LOW score); HIGHER = severe sunspots, melasma, or sun damage.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        elasticity: {
+          type: 'OBJECT',
+          description: 'Skin firmness & elasticity (0-100): HIGHER = firmer, tighter skin; LOWER = sagging/fatigue.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        pores: {
+          type: 'OBJECT',
+          description: 'Pore refinement & sebum balance (0-100): HIGHER = fine/clean pores; LOWER = enlarged pores, blackheads, excess oil.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        wrinkles: {
+          type: 'OBJECT',
+          description: 'Wrinkle smoothness (0-100): HIGHER = smooth/minimal lines; LOWER = prominent forehead/eye/nasolabial wrinkles.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        redness: {
+          type: 'OBJECT',
+          description: 'Skin calmness / absence of redness & inflammation (0-100): HIGHER = calm/no redness; LOWER = visible redness, inflamed acne, irritation.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+        pigmentation: {
+          type: 'OBJECT',
+          description: 'Skin tone uniformity (0-100): HIGHER = even tone; LOWER = dark spots, PIH acne marks, melasma, unevenness.',
+          properties: {
+            score: { type: 'INTEGER' },
+            text: { type: 'STRING' },
+          },
+          required: ['score', 'text'],
+        },
+      },
+      required: [
+        'hydration',
+        'uvDamage',
+        'elasticity',
+        'pores',
+        'wrinkles',
+        'redness',
+        'pigmentation',
+      ],
+    },
+    overall_score: {
+      type: 'INTEGER',
+      description: 'Overall skin health score from 0 to 100 consistent with the 7 component metrics.',
+    },
+    status_text: {
+      type: 'STRING',
+      description: 'Short Vietnamese summary label for overall skin condition.',
+    },
+    confidence_score: {
+      type: 'INTEGER',
+      description: 'Visual inspection confidence from 0 to 100 based on photo sharpness and lighting.',
+    },
+    ai_insight: {
+      type: 'STRING',
+      description:
+        '3 to 4 concise Vietnamese sentences synthesizing the exact visual observations across forehead, nose, cheeks, and chin plus targeted skincare active recommendations.',
+    },
+  },
+  required: [
+    'is_valid_face',
+    'face_rejection_reason',
+    'region_observations',
+    'detected_skin_type',
+    'detected_concerns',
+    'metrics',
+    'overall_score',
+    'status_text',
+    'confidence_score',
+    'ai_insight',
+  ],
+};
+
+export const FACE_ANALYSIS_SYSTEM_INSTRUCTION = `Bạn là bác sĩ da liễu thẩm mỹ chuyên phân tích hình ảnh khuôn mặt bằng thị giác máy tính cho ứng dụng PureSkin.
+
+QUY TẮC CHẤM ĐIỂM BẮT BUỘC (KHÔNG ĐOÁN BỪA, KHÔNG NEO ĐIỂM):
+1. Xác thực ảnh đầu vào (is_valid_face):
+   - Chỉ đặt is_valid_face = true khi ảnh chứa khuôn mặt người thật rõ nét, đủ sáng để quan sát được kết cấu bề mặt da, lỗ chân lông, sắc tố hoặc khuyết điểm.
+   - Đặt is_valid_face = false nếu ảnh không phải khuôn mặt người (đồ vật, phong cảnh, văn bản, ảnh vẽ/hoạt hình), khuôn mặt bị che khuất phần lớn (khẩu trang, tay, kính râm lớn), quá tối, chói lóa mất chi tiết, hoặc quá mờ nhòe không đọc được bề mặt da. Ghi lý do cụ thể bằng tiếng Việt vào face_rejection_reason.
+2. Quan sát từng vùng trước khi cho điểm (region_observations):
+   - Mô tả cụ thể, trung thực những gì THỰC SỰ thấy trong ảnh tại 4 vùng: trán (forehead), mũi (nose), hai má (cheeks), cằm (chin) — gồm mụn viêm/mụn đầu trắng/mụn đầu đen, độ to lỗ chân lông, vùng bóng dầu hay khô bong tróc, vệt đỏ/mao mạch, đốm nâu/thâm mụn/tàn nhang, rãnh nhăn biểu cảm.
+3. Thang điểm thành phần (0 đến 100 — sử dụng toàn dải thang đo dựa đúng bằng chứng ảnh, không tự làm tròn vào một mức cố định):
+   - hydration (Độ ẩm bề mặt): điểm càng CAO da càng ẩm mượt căng bóng tự nhiên; điểm THẤP nếu thấy khô ráp, sần, bong vảy hoặc thiếu sức sống.
+   - elasticity (Độ săn chắc & đàn hồi): điểm càng CAO da càng căng đầy, đường nét săn; điểm THẤP nếu có dấu hiệu chùng nhão, hốc hác hoặc mệt mỏi.
+   - pores (Độ mịn lỗ chân lông & kiểm soát dầu): điểm càng CAO lỗ chân lông càng nhỏ mịn, ít bã nhờn; điểm THẤP nếu lỗ chân lông giãn rõ ở cánh mũi/má, nhiều sợi bã nhờn, mụn đầu đen hoặc bóng dầu mạnh.
+   - wrinkles (Độ mịn rãnh nhăn): điểm càng CAO da càng ít nếp nhăn; điểm THẤP nếu thấy rõ rãnh trán, vết chân chim, rãnh mũi má hoặc nếp gấp sâu.
+   - redness (Độ dịu da & không viêm đỏ): điểm càng CAO da càng dịu, ít kích ứng; điểm THẤP nếu thấy mụn viêm sưng đỏ, thâm đỏ sau mụn (PIE), ửng đỏ hai má hoặc giãn mao mạch.
+   - pigmentation (Độ đều màu & sắc tố): điểm càng CAO sắc da càng đồng nhất, ít đốm thâm; điểm THẤP nếu có thâm mụn (PIH), nám, tàn nhang hoặc vùng da xỉn không đều màu.
+   - uvDamage (Mức độ tổn thương do tia UV — THANG ĐẢO NGƯỢC): điểm càng THẤP càng tốt (ít dấu hiệu tổn thương nắng); điểm càng CAO khi thấy nhiều đốm nắng, tàn nhang, sạm nám vùng gò má/sống mũi hoặc dấu hiệu lão hóa ánh sáng rõ.
+4. Tính nhất quán:
+   - Mọi điểm số và nhãn text tiếng Việt phải phản ánh đúng mô tả trong region_observations. Nếu vùng má có mụn viêm rõ hoặc lỗ chân lông to rõ, điểm redness và pores phải giảm tương ứng rõ rệt.
+   - Không bịa ra vấn đề không nhìn thấy trong ảnh, và không phóng đại điểm đẹp nếu ảnh có khuyết điểm rõ.`;
 
 /**
  * Generates a complete, clinically tailored 3-part Skincare Routine (Morning, Night, Weekly)
@@ -549,200 +609,286 @@ export const buildPrescribedRoutinesFromDiagnosis = (params: {
 
 /**
  * 1. AI FACE SCAN & DERMATOLOGICAL ANALYSIS + AUTOMATIC ROUTINE PRESCRIPTION
+ * 100% Real Vision Analysis powered by Gemini 3.5 Flash Lite (NO silent mock/biometric fallback).
  */
 export const analyzeFaceWithAI = async (
   input: FaceAnalysisInput
 ): Promise<ScanResult> => {
+  const startedAt = Date.now();
   const apiKey = getGeminiApiKey();
 
-  // Always extract real pixel/biometric features from the captured face photo first
-  const bio = await extractImageBiometrics(input.base64Image, input.imageUri);
-
-  if (isGeminiConfigured() && apiKey && apiKey.length > 10) {
-    try {
-      const prompt = `Bạn là bác sĩ da liễu AI chuyên nghiệp của ứng dụng PureSkin.
-Hãy phân tích trực tiếp hình ảnh khuôn mặt người dùng được đính kèm và thông tin cơ bản:
-- Loại da khai báo: ${input.userProfile.skinType}
-- Mối quan tâm: ${input.userProfile.concerns.join(', ')}
-- Mục tiêu: ${input.userProfile.goals}
-
-Hãy chẩn đoán chính xác từ hình ảnh khuôn mặt và trả về CHỈ dưới định dạng JSON hợp lệ (không bọc markdown):
-{
-  "detectedSkinType": "Da hỗn hợp thiên dầu vùng chữ T",
-  "detectedConcerns": ["Lỗ chân lông vùng má", "Dầu thừa vùng T", "Thiếu ẩm tầng sâu"],
-  "overallScore": 83,
-  "statusText": "Tình trạng tốt",
-  "metrics": {
-    "hydration": { "score": 84, "text": "Khá tốt" },
-    "uvDamage": { "score": 16, "text": "Thấp" },
-    "elasticity": { "score": 86, "text": "Săn chắc" },
-    "pores": { "score": 76, "text": "Cần thu nhỏ" },
-    "wrinkles": { "score": 88, "text": "Rất nhẹ" },
-    "redness": { "score": 79, "text": "Ổn định" },
-    "pigmentation": { "score": 85, "text": "Đều màu" }
-  },
-  "aiInsight": "Chẩn đoán chi tiết 3 câu bằng tiếng Việt về những gì quan sát được trên khuôn mặt (vùng trán, mũi, hai má, cằm) và phác đồ hoạt chất điều trị cụ thể."
-}`;
-
-      const parts: any[] = [{ text: prompt }];
-
-      if (input.base64Image) {
-        const cleanBase64 = input.base64Image.replace(/^data:image\/\w+;base64,/, '');
-        parts.push({
-          inline_data: {
-            mime_type: input.mimeType || 'image/jpeg',
-            data: cleanBase64,
-          },
-        });
-      }
-
-      const response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          const metrics: ScanResult['metrics'] = {
-            hydration: parsed.metrics?.hydration || { score: bio.textureSmoothness, text: 'Tốt' },
-            uvDamage: parsed.metrics?.uvDamage || { score: 17, text: 'Thấp' },
-            elasticity: parsed.metrics?.elasticity || { score: bio.wrinkleSmoothness, text: 'Săn chắc' },
-            pores: parsed.metrics?.pores || { score: bio.tZoneShineIndex, text: 'Vừa phải' },
-            wrinkles: parsed.metrics?.wrinkles || { score: bio.wrinkleSmoothness, text: 'Rất nhẹ' },
-            redness: parsed.metrics?.redness || { score: bio.rednessIndex, text: 'Ổn định' },
-            pigmentation: parsed.metrics?.pigmentation || { score: bio.toneUniformity, text: 'Đều màu' },
-          };
-
-          const detectedSkinType =
-            parsed.detectedSkinType || input.userProfile.skinType || 'Da hỗn hợp';
-          const detectedConcerns = Array.isArray(parsed.detectedConcerns)
-            ? parsed.detectedConcerns
-            : input.userProfile.concerns;
-
-          const recommendedRoutines = buildPrescribedRoutinesFromDiagnosis({
-            detectedSkinType,
-            detectedConcerns,
-            metrics,
-          });
-
-          return {
-            id: `scan_${Date.now()}`,
-            date: new Date().toLocaleDateString('vi-VN'),
-            time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-            overallScore: Number(parsed.overallScore) || 83,
-            statusText: parsed.statusText || 'Tình trạng tốt',
-            detectedSkinType,
-            detectedConcerns,
-            imageUri: input.imageUri,
-            metrics,
-            aiInsight:
-              parsed.aiInsight ||
-              'Phân tích hình ảnh khuôn mặt cho thấy hàng rào bảo vệ da đang phục hồi tốt. Hãy áp dụng phác đồ sáng/tối được cá nhân hóa bên dưới.',
-            recommendedRoutines,
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('Gemini Vision API fallback to Real Image Biometric Engine:', err);
-    }
+  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new FaceAnalysisError(
+      'CONFIG_ERROR',
+      'Chưa cấu hình khóa API phân tích hình ảnh (EXPO_PUBLIC_GEMINI_API_KEY). Vui lòng kiểm tra file .env và thử lại.',
+      { retryable: false }
+    );
   }
 
-  // Real Image Biometric & Clinical Diagnosis Engine (Driven by actual captured image features)
-  const hydrationScore = bio.textureSmoothness;
-  const poresScore = bio.tZoneShineIndex;
-  const rednessScore = bio.rednessIndex;
-  const pigmentScore = bio.toneUniformity;
-  const wrinklesScore = bio.wrinkleSmoothness;
-  const elasticityScore = Math.round((hydrationScore + wrinklesScore) / 2);
-  const uvScore = Math.max(11, Math.min(28, 100 - pigmentScore));
-
-  const overallScore = Math.round(
-    hydrationScore * 0.22 +
-      poresScore * 0.2 +
-      rednessScore * 0.18 +
-      pigmentScore * 0.16 +
-      elasticityScore * 0.14 +
-      wrinklesScore * 0.1
-  );
-
-  // Determine skin type & concerns directly from the image biometrics
-  let detectedSkinType = 'Da hỗn hợp thiên dầu';
-  const detectedConcerns: string[] = [];
-
-  if (poresScore < 79 && hydrationScore >= 80) {
-    detectedSkinType = 'Da dầu / Hỗn hợp thiên dầu vùng chữ T';
-    detectedConcerns.push('Dầu thừa vùng chữ T', 'Lỗ chân lông cần thu nhỏ');
-  } else if (hydrationScore < 79) {
-    detectedSkinType = 'Da khô thiếu ẩm tầng sâu';
-    detectedConcerns.push('Thiếu hụt độ ẩm biểu bì', 'Hàng rào lipid yếu');
-  } else if (rednessScore < 77) {
-    detectedSkinType = 'Da nhạy cảm / Dễ ửng đỏ';
-    detectedConcerns.push('Mẩn đỏ hai bên má', 'Mao mạch nhạy cảm');
-  } else {
-    detectedSkinType = 'Da hỗn hợp cân bằng';
-    detectedConcerns.push('Cần duy trì độ ẩm & chống tia UV');
+  const { cleanBase64, approxBytes } = sanitizeBase64Image(input.base64Image);
+  if (!cleanBase64 || approxBytes < MIN_IMAGE_BYTES) {
+    console.error('[PureSkin AI Vision] Rejected invalid/empty base64 image payload:', {
+      hasBase64: Boolean(input.base64Image),
+      approxBytes,
+    });
+    throw new FaceAnalysisError(
+      'INVALID_IMAGE',
+      'Ảnh khuôn mặt không hợp lệ hoặc quá nhẹ/mờ (dưới 10KB). Vui lòng chụp lại ảnh rõ nét dưới ánh sáng đều.',
+      { retryable: false }
+    );
   }
 
-  if (pigmentScore < 82) {
-    detectedConcerns.push('Sắc tố da chưa đều màu / Thâm nhẹ');
-  }
-  if (wrinklesScore < 82) {
-    detectedConcerns.push('Rãnh cười & độ đàn hồi');
-  }
+  const normalizedMimeType =
+    input.mimeType && /^image\/(jpeg|jpg|png|webp)$/i.test(input.mimeType)
+      ? input.mimeType === 'image/jpg'
+        ? 'image/jpeg'
+        : input.mimeType
+      : 'image/jpeg';
 
-  const metrics: ScanResult['metrics'] = {
-    hydration: {
-      score: hydrationScore,
-      text: hydrationScore >= 85 ? 'Rất tốt' : hydrationScore >= 76 ? 'Khá tốt' : 'Thiếu ẩm',
-    },
-    uvDamage: {
-      score: uvScore,
-      text: uvScore <= 18 ? 'Thấp (An toàn)' : 'Trung bình',
-    },
-    elasticity: {
-      score: elasticityScore,
-      text: elasticityScore >= 84 ? 'Săn chắc' : 'Khá tốt',
-    },
-    pores: {
-      score: poresScore,
-      text: poresScore >= 83 ? 'Se khít' : poresScore >= 75 ? 'Vừa phải' : 'Hơi to vùng T',
-    },
-    wrinkles: {
-      score: wrinklesScore,
-      text: wrinklesScore >= 85 ? 'Mịn màng' : 'Dấu hiệu nhẹ',
-    },
-    redness: {
-      score: rednessScore,
-      text: rednessScore >= 82 ? 'Ổn định' : 'Mẩn đỏ nhẹ',
-    },
-    pigmentation: {
-      score: pigmentScore,
-      text: pigmentScore >= 84 ? 'Đều màu' : 'Thâm nhẹ',
-    },
+  const userPrompt = `Hãy kiểm tra và phân tích hình ảnh khuôn mặt đính kèm theo đúng quy tắc hệ thống.
+Thông tin tham khảo từ hồ sơ người dùng (CHỈ dùng để tham khảo mục tiêu chăm sóc, KHÔNG dùng để suy đoán điểm thay cho quan sát thực tế trên ảnh):
+- Loại da người dùng tự khai báo: ${input.userProfile.skinType || 'Chưa rõ'}
+- Mối quan tâm: ${(input.userProfile.concerns || []).join(', ') || 'Chưa rõ'}
+- Mục tiêu: ${input.userProfile.goals || 'Cải thiện sức khỏe làn da'}
+
+Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh rồi trả về JSON đúng schema.`;
+
+  const recordFailure = async (errorMessage: string, statusText?: string) => {
+    const latencyMs = Date.now() - startedAt;
+    await databaseService.logFailedAiScan({
+      aiModel: GEMINI_VISION_MODEL,
+      aiLatencyMs: latencyMs,
+      errorMessage,
+      statusText,
+    });
+    return latencyMs;
   };
 
-  const aiInsight = `Chẩn đoán từ ảnh khuôn mặt: Nền ${detectedSkinType.toLowerCase()} đạt ${overallScore}/100 điểm. Chỉ số độ ẩm đạt ${hydrationScore}%, độ mịn lỗ chân lông vùng chữ T đạt ${poresScore}%, chỉ số dịu da đạt ${rednessScore}% và sắc tố đạt ${pigmentScore}%. Hệ thống AI đã thiết lập phác đồ điều trị Sáng - Tối - Tuần chuyên biệt bên dưới gồm ${
-    poresScore < 80
-      ? 'Niacinamide 10% buổi sáng kết hợp BHA 2% buổi tối để làm sạch sâu cổ nang lông'
-      : rednessScore < 78
-      ? 'chiết xuất Rau má (Centella) và Panthenol B5 phục hồi màng bảo vệ da'
-      : 'Hyaluronic Acid đa phân tử, Vitamin C chống oxy hóa và kem khóa ẩm Ceramide'
-  } kèm kem chống nắng SPF 50+ PA++++.`;
+  let response: Response;
+  try {
+    response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: FACE_ANALYSIS_SYSTEM_INSTRUCTION }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: userPrompt },
+              {
+                inlineData: {
+                  mimeType: normalizedMimeType,
+                  data: cleanBase64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+          responseSchema: FACE_ANALYSIS_RESPONSE_SCHEMA,
+        },
+      }),
+    });
+  } catch (netErr: any) {
+    const errDetail = `Network error calling ${GEMINI_VISION_MODEL}: ${netErr?.message || String(netErr)}`;
+    console.error('[PureSkin AI Vision] Network failure:', netErr);
+    const latencyMs = await recordFailure(errDetail, 'Lỗi kết nối mạng AI');
+    throw new FaceAnalysisError(
+      'NETWORK_ERROR',
+      'Không thể kết nối tới máy chủ phân tích da. Vui lòng kiểm tra kết nối mạng và bấm "Thử phân tích lại".',
+      { retryable: true, latencyMs }
+    );
+  }
+
+  if (!response.ok) {
+    let rawErrorBody = '';
+    try {
+      rawErrorBody = await response.text();
+    } catch {
+      rawErrorBody = 'Unable to read response body';
+    }
+    const errSummary = `HTTP ${response.status} from ${GEMINI_VISION_MODEL}: ${rawErrorBody.slice(0, 350)}`;
+    console.error('[PureSkin AI Vision] API error response:', {
+      status: response.status,
+      model: GEMINI_VISION_MODEL,
+      body: rawErrorBody.slice(0, 800),
+    });
+    const latencyMs = await recordFailure(errSummary, `Lỗi API (${response.status})`);
+
+    let userFriendlyMsg = `Máy chủ phân tích AI gặp lỗi (HTTP ${response.status}). Vui lòng thử phân tích lại.`;
+    if (response.status === 429) {
+      userFriendlyMsg =
+        'Hệ thống phân tích đang quá tải giới hạn lượt gọi (HTTP 429). Vui lòng đợi vài giây rồi bấm "Thử phân tích lại".';
+    } else if (response.status === 401 || response.status === 403) {
+      userFriendlyMsg =
+        'Khóa API Gemini không hợp lệ hoặc không có quyền truy cập mô hình (HTTP 401/403).';
+    } else if (response.status === 400) {
+      userFriendlyMsg =
+        'Định dạng ảnh gửi lên không được máy chủ chấp nhận (HTTP 400). Vui lòng chụp lại ảnh khuôn mặt.';
+    }
+
+    throw new FaceAnalysisError('API_ERROR', userFriendlyMsg, {
+      httpStatus: response.status,
+      retryable: response.status !== 401 && response.status !== 403,
+      latencyMs,
+    });
+  }
+
+  let data: any;
+  try {
+    data = await response.json();
+  } catch (jsonErr: any) {
+    const errDetail = `Invalid JSON envelope from ${GEMINI_VISION_MODEL}: ${jsonErr?.message || String(jsonErr)}`;
+    console.error('[PureSkin AI Vision] Envelope JSON parse error:', jsonErr);
+    const latencyMs = await recordFailure(errDetail, 'Lỗi dữ liệu phản hồi AI');
+    throw new FaceAnalysisError(
+      'PARSE_ERROR',
+      'Phản hồi từ máy chủ phân tích bị gián đoạn. Vui lòng bấm "Thử phân tích lại".',
+      { retryable: true, latencyMs }
+    );
+  }
+
+  const rawText = extractGeminiTextPart(data);
+  if (!rawText) {
+    const finishReason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'EMPTY_PARTS';
+    const errDetail = `Empty response text from ${GEMINI_VISION_MODEL} (reason: ${finishReason})`;
+    console.error('[PureSkin AI Vision] Empty candidate text:', { finishReason, data });
+    const latencyMs = await recordFailure(errDetail, 'Phản hồi AI trống');
+    throw new FaceAnalysisError(
+      'PARSE_ERROR',
+      'Không nhận được kết quả phân tích từ ảnh này. Hãy đảm bảo khuôn mặt đủ sáng, rõ nét và thử lại.',
+      { retryable: true, latencyMs }
+    );
+  }
+
+  let parsed: any;
+  try {
+    let cleaned = rawText.trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    }
+    parsed = JSON.parse(cleaned);
+  } catch (parseErr: any) {
+    const errDetail = `Invalid JSON payload from ${GEMINI_VISION_MODEL}: ${parseErr?.message || String(parseErr)} | raw=${rawText.slice(0, 200)}`;
+    console.error('[PureSkin AI Vision] Structured JSON parse error:', parseErr, rawText);
+    const latencyMs = await recordFailure(errDetail, 'Lỗi định dạng JSON AI');
+    throw new FaceAnalysisError(
+      'PARSE_ERROR',
+      'Dữ liệu phân tích da trả về chưa đúng định dạng. Vui lòng bấm "Thử phân tích lại".',
+      { retryable: true, latencyMs }
+    );
+  }
+
+  // Strict face validity gate — never invent scores for non-faces / dark / blurry photos
+  if (parsed.is_valid_face === false) {
+    const reason =
+      typeof parsed.face_rejection_reason === 'string' && parsed.face_rejection_reason.trim().length > 0
+        ? parsed.face_rejection_reason.trim()
+        : 'Không nhận diện được khuôn mặt rõ nét để phân tích chi tiết da. Vui lòng chụp lại nơi đủ sáng, không che mặt và giữ chắc tay.';
+    console.warn('[PureSkin AI Vision] Image rejected (is_valid_face=false):', reason);
+    throw new FaceAnalysisError('INVALID_FACE', reason, {
+      retryable: false,
+      latencyMs: Date.now() - startedAt,
+    });
+  }
+
+  // Validate all 7 visual metrics strictly from Gemini output (zero hardcoded fallback numbers)
+  const rawMetrics = parsed.metrics || {};
+  const metricKeys = [
+    'hydration',
+    'uvDamage',
+    'elasticity',
+    'pores',
+    'wrinkles',
+    'redness',
+    'pigmentation',
+  ] as const;
+
+  const validatedMetrics = {} as ScanResult['metrics'];
+  for (const key of metricKeys) {
+    const item = rawMetrics[key];
+    const score = clampScore(item?.score);
+    const text = typeof item?.text === 'string' ? item.text.trim() : '';
+    if (score === null || !text) {
+      const errDetail = `Missing or invalid metric "${key}" in ${GEMINI_VISION_MODEL} output`;
+      console.error('[PureSkin AI Vision] Incomplete metrics:', rawMetrics);
+      const latencyMs = await recordFailure(errDetail, 'Thiếu chỉ số phân tích');
+      throw new FaceAnalysisError(
+        'PARSE_ERROR',
+        'Kết quả 7 chỉ số da chưa đầy đủ. Vui lòng bấm "Thử phân tích lại".',
+        { retryable: true, latencyMs }
+      );
+    }
+    validatedMetrics[key] = { score, text };
+  }
+
+  // Compute overall score strictly consistent with the 7 component metrics (uvDamage is inverse: lower is healthier)
+  const computedOverall = Math.round(
+    validatedMetrics.hydration.score * 0.17 +
+      validatedMetrics.pores.score * 0.17 +
+      validatedMetrics.redness.score * 0.16 +
+      validatedMetrics.pigmentation.score * 0.15 +
+      validatedMetrics.elasticity.score * 0.13 +
+      validatedMetrics.wrinkles.score * 0.12 +
+      (100 - validatedMetrics.uvDamage.score) * 0.1
+  );
+  const overallScore = Math.max(0, Math.min(100, computedOverall));
+
+  const regionObservations: FaceRegionObservations | undefined =
+    parsed.region_observations &&
+    typeof parsed.region_observations.forehead === 'string' &&
+    typeof parsed.region_observations.nose === 'string' &&
+    typeof parsed.region_observations.cheeks === 'string' &&
+    typeof parsed.region_observations.chin === 'string'
+      ? {
+          forehead: parsed.region_observations.forehead.trim(),
+          nose: parsed.region_observations.nose.trim(),
+          cheeks: parsed.region_observations.cheeks.trim(),
+          chin: parsed.region_observations.chin.trim(),
+        }
+      : undefined;
+
+  const detectedSkinType =
+    typeof parsed.detected_skin_type === 'string' && parsed.detected_skin_type.trim()
+      ? parsed.detected_skin_type.trim()
+      : input.userProfile.skinType || 'Da hỗn hợp';
+
+  const detectedConcerns =
+    Array.isArray(parsed.detected_concerns) && parsed.detected_concerns.length > 0
+      ? parsed.detected_concerns
+          .map((c: unknown) => String(c || '').trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : input.userProfile.concerns;
+
+  const statusText =
+    typeof parsed.status_text === 'string' && parsed.status_text.trim()
+      ? parsed.status_text.trim()
+      : overallScore >= 85
+      ? 'Tình trạng rất tốt'
+      : overallScore >= 72
+      ? 'Tình trạng khá tốt'
+      : overallScore >= 58
+      ? 'Cần cải thiện'
+      : 'Cần chăm sóc chuyên sâu';
+
+  const aiInsight =
+    typeof parsed.ai_insight === 'string' && parsed.ai_insight.trim()
+      ? parsed.ai_insight.trim()
+      : 'Đã hoàn tất phân tích hình ảnh khuôn mặt. Hãy xem chi tiết 7 chỉ số và phác đồ chăm sóc bên dưới.';
+
+  const aiConfidence = clampScore(parsed.confidence_score) ?? 88;
+  const aiLatencyMs = Date.now() - startedAt;
 
   const recommendedRoutines = buildPrescribedRoutinesFromDiagnosis({
     detectedSkinType,
     detectedConcerns,
-    metrics,
+    metrics: validatedMetrics,
   });
 
   return {
@@ -750,17 +896,17 @@ Hãy chẩn đoán chính xác từ hình ảnh khuôn mặt và trả về CH�
     date: new Date().toLocaleDateString('vi-VN'),
     time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
     overallScore,
-    statusText:
-      overallScore >= 85
-        ? 'Tình trạng rất tốt'
-        : overallScore >= 76
-        ? 'Tình trạng tốt'
-        : 'Cần chăm sóc chuyên sâu',
+    statusText,
     detectedSkinType,
     detectedConcerns,
     imageUri: input.imageUri,
-    metrics,
+    metrics: validatedMetrics,
     aiInsight,
+    regionObservations,
+    aiModel: GEMINI_VISION_MODEL,
+    aiLatencyMs,
+    aiConfidence,
+    aiStatus: 'Thành công',
     recommendedRoutines,
   };
 };
@@ -927,7 +1073,7 @@ Trả về CHỈ định dạng JSON hợp lệ như sau:
 
       if (response.ok) {
         const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const rawText = extractGeminiTextPart(data);
         if (rawText) {
           let parsed: any = null;
           try {
@@ -1412,13 +1558,15 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
 
       const parts: any[] = [{ text: prompt }];
       if (base64Image) {
-        const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');
-        parts.push({
-          inline_data: {
-            mime_type: mimeType || 'image/jpeg',
-            data: cleanBase64,
-          },
-        });
+        const { cleanBase64 } = sanitizeBase64Image(base64Image);
+        if (cleanBase64) {
+          parts.push({
+            inlineData: {
+              mimeType: mimeType || 'image/jpeg',
+              data: cleanBase64,
+            },
+          });
+        }
       }
 
       const response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
@@ -1435,7 +1583,7 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
 
       if (response.ok) {
         const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const rawText = extractGeminiTextPart(data);
         if (rawText) {
           const parsed = JSON.parse(rawText);
           if (Array.isArray(parsed.parsedIngredients) && parsed.parsedIngredients.length > 0) {
@@ -1558,5 +1706,243 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
     parsedIngredients,
     rawInci: effectiveInci,
     imageUri,
+  };
+};
+
+/**
+ * 4. AI ROUTINE IMPORT CONFLICT ANALYZER (Figma 45:558 & 389:433)
+ * Powered 100% by gemini-3.5-flash-lite with strict JSON schema (no hardcoded fake results).
+ */
+const ROUTINE_IMPORT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    scoreOutOf10: {
+      type: 'NUMBER',
+      description: 'Compatibility & completeness score from 0.0 to 10.0.',
+    },
+    issueCount: {
+      type: 'INTEGER',
+      description: 'Exact number of conflicts, overuse warnings, or missing essentials detected.',
+    },
+    summary: {
+      type: 'STRING',
+      description: 'Concise 2-3 sentence Vietnamese overview of conflicts, strengths, and missing steps.',
+    },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          productName: { type: 'STRING' },
+          recommendedSlot: { type: 'STRING', enum: ['morning', 'night', 'both'] },
+          status: { type: 'STRING', enum: ['safe', 'caution', 'conflict'] },
+          feedback: { type: 'STRING' },
+        },
+        required: ['productName', 'recommendedSlot', 'status', 'feedback'],
+      },
+    },
+    missingEssentials: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description: 'Missing essential skincare categories (e.g. Kem chống nắng SPF 50+, Sữa rửa mặt dịu nhẹ).',
+    },
+  },
+  required: ['scoreOutOf10', 'issueCount', 'summary', 'items', 'missingEssentials'],
+};
+
+export const analyzeImportedRoutineWithAI = async (params: {
+  products: Array<{ name: string; brand?: string; category?: string; activeIngredients?: string[] }>;
+  userProfile: UserProfile;
+}): Promise<RoutineImportAnalysisResult> => {
+  const apiKey = getGeminiApiKey();
+  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error('Chưa cấu hình EXPO_PUBLIC_GEMINI_API_KEY để phân tích chu trình bằng AI.');
+  }
+  if (!params.products || params.products.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 sản phẩm trước khi phân tích.');
+  }
+
+  const productListText = params.products
+    .map(
+      (p, i) =>
+        `${i + 1}. ${p.name} (${p.brand || 'Không rõ hãng'} | Loại: ${p.category || 'skincare'} | Hoạt chất: ${(p.activeIngredients || []).join(', ') || 'Chưa khai báo'})`
+    )
+    .join('\n');
+
+  const prompt = `Bạn là chuyên gia da liễu AI của PureSkin. Hãy phân tích chu trình dưỡng da mà người dùng đang sử dụng để tìm xung đột hoạt chất (ví dụ Retinol + AHA/BHA cùng buổi, Vitamin C pH thấp + Benzoyl Peroxide/Retinol, tẩy da chết quá dày), kiểm tra các bước thiết yếu còn thiếu (làm sạch, dưỡng ẩm, chống nắng) và đề xuất khung giờ sử dụng tối ưu (morning / night / both) cho từng sản phẩm.
+
+Hồ sơ da người dùng:
+- Loại da: ${params.userProfile.skinType}
+- Vấn đề da: ${(params.userProfile.concerns || []).join(', ')}
+- Mục tiêu: ${params.userProfile.goals}
+
+Danh sách sản phẩm đang dùng:
+${productListText}
+
+Hãy trả về JSON tiếng Việt có dấu chuẩn theo đúng schema.`;
+
+  const res = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+        responseSchema: ROUTINE_IMPORT_SCHEMA,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    console.error('[PureSkin AI Routine Import] HTTP error:', res.status, body.slice(0, 400));
+    throw new Error(`Không thể phân tích chu trình (HTTP ${res.status}). Vui lòng thử lại.`);
+  }
+
+  const data = await res.json();
+  const rawText = extractGeminiTextPart(data);
+  if (!rawText) {
+    throw new Error('Phản hồi từ AI trống. Vui lòng thử phân tích lại.');
+  }
+
+  const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+  const items = Array.isArray(parsed.items) ? parsed.items : [];
+  return {
+    scoreOutOf10: Math.max(0, Math.min(10, Number(parsed.scoreOutOf10) || 0)),
+    issueCount: Math.max(0, Math.round(Number(parsed.issueCount) || 0)),
+    summary: String(parsed.summary || '').trim(),
+    items: items.map((it: any) => ({
+      productName: String(it.productName || ''),
+      recommendedSlot:
+        it.recommendedSlot === 'morning' || it.recommendedSlot === 'night'
+          ? it.recommendedSlot
+          : 'both',
+      status:
+        it.status === 'conflict' || it.status === 'caution' ? it.status : 'safe',
+      feedback: String(it.feedback || ''),
+    })),
+    missingEssentials: Array.isArray(parsed.missingEssentials)
+      ? parsed.missingEssentials.map((m: unknown) => String(m)).filter(Boolean)
+      : [],
+  };
+};
+
+/**
+ * 5. AI ANALYZE ENTIRE PRODUCT SHELF (Figma 37:3699)
+ * Powered 100% by gemini-3.5-flash-lite with strict JSON schema.
+ */
+const SHELF_ANALYSIS_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    compatibilityScore: { type: 'INTEGER' },
+    conflictCount: { type: 'INTEGER' },
+    summary: { type: 'STRING' },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          productName: { type: 'STRING' },
+          brand: { type: 'STRING' },
+          status: { type: 'STRING', enum: ['safe', 'caution', 'conflict'] },
+          verdict: { type: 'STRING' },
+        },
+        required: ['productName', 'brand', 'status', 'verdict'],
+      },
+    },
+    duplicates: { type: 'ARRAY', items: { type: 'STRING' } },
+    safeOrderMorning: { type: 'ARRAY', items: { type: 'STRING' } },
+    safeOrderNight: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: [
+    'compatibilityScore',
+    'conflictCount',
+    'summary',
+    'items',
+    'duplicates',
+    'safeOrderMorning',
+    'safeOrderNight',
+  ],
+};
+
+export const analyzeShelfWithAI = async (params: {
+  products: ProductItem[];
+  userProfile: UserProfile;
+}): Promise<ShelfAiAnalysisResult> => {
+  const apiKey = getGeminiApiKey();
+  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error('Chưa cấu hình EXPO_PUBLIC_GEMINI_API_KEY để phân tích kệ mỹ phẩm bằng AI.');
+  }
+  if (!params.products || params.products.length === 0) {
+    throw new Error('Kệ mỹ phẩm đang trống. Hãy thêm ít nhất 1 sản phẩm trước khi phân tích.');
+  }
+
+  const shelfList = params.products
+    .map(
+      (p, i) =>
+        `${i + 1}. ${p.name} | Hãng: ${p.brand} | Loại: ${p.category} | Bước: ${p.stepType || 'Không rõ'} | Hoạt chất: ${(p.activeIngredients || []).join(', ') || p.inciList || 'Chưa rõ'} | Ghi chú: ${p.note || 'Không'}`
+    )
+    .join('\n');
+
+  const prompt = `Bạn là bác sĩ da liễu AI của PureSkin. Hãy rà soát toàn bộ kệ mỹ phẩm hiện có của người dùng để:
+1. Phát hiện xung đột hoạt chất nguy hiểm hoặc quá tải tẩy da chết.
+2. Phát hiện sản phẩm trùng lặp công dụng gây lãng phí hoặc bí da.
+3. Đề xuất thứ tự thoa an toàn cho Buổi sáng (safeOrderMorning) và Buổi tối (safeOrderNight).
+4. Đánh giá từng sản phẩm (status: safe / caution / conflict + nhận định ngắn gọn bằng tiếng Việt có dấu chuẩn).
+
+Hồ sơ da: ${params.userProfile.skinType} · Vấn đề: ${(params.userProfile.concerns || []).join(', ')}.
+
+Kệ mỹ phẩm hiện có:
+${shelfList}`;
+
+  const res = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+        responseSchema: SHELF_ANALYSIS_SCHEMA,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    console.error('[PureSkin AI Shelf] HTTP error:', res.status, body.slice(0, 400));
+    throw new Error(`Không thể phân tích kệ mỹ phẩm (HTTP ${res.status}). Vui lòng thử lại.`);
+  }
+
+  const data = await res.json();
+  const rawText = extractGeminiTextPart(data);
+  if (!rawText) {
+    throw new Error('AI không trả về dữ liệu phân tích kệ. Vui lòng thử lại.');
+  }
+
+  const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+  return {
+    compatibilityScore: Math.max(0, Math.min(100, Math.round(Number(parsed.compatibilityScore) || 0))),
+    conflictCount: Math.max(0, Math.round(Number(parsed.conflictCount) || 0)),
+    summary: String(parsed.summary || '').trim(),
+    items: Array.isArray(parsed.items)
+      ? parsed.items.map((it: any) => ({
+          productName: String(it.productName || ''),
+          brand: String(it.brand || ''),
+          status:
+            it.status === 'conflict' || it.status === 'caution' ? it.status : 'safe',
+          verdict: String(it.verdict || ''),
+        }))
+      : [],
+    duplicates: Array.isArray(parsed.duplicates)
+      ? parsed.duplicates.map((d: unknown) => String(d)).filter(Boolean)
+      : [],
+    safeOrderMorning: Array.isArray(parsed.safeOrderMorning)
+      ? parsed.safeOrderMorning.map((s: unknown) => String(s)).filter(Boolean)
+      : [],
+    safeOrderNight: Array.isArray(parsed.safeOrderNight)
+      ? parsed.safeOrderNight.map((s: unknown) => String(s)).filter(Boolean)
+      : [],
   };
 };

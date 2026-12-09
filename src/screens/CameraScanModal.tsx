@@ -1,725 +1,1304 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Image,
   Animated,
+  Easing,
+  Dimensions,
+  Image,
   Platform,
+  ActivityIndicator,
+  ScrollView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Ionicons } from '@expo/vector-icons';
-import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
-import { analyzeFaceWithAI } from '../services/aiService';
+import {
+  analyzeFaceWithAI,
+  FaceAnalysisError,
+  sanitizeBase64Image,
+} from '../services/aiService';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const MAX_CAPTURE_EDGE = 1440; // Sweet spot 1280-1536px to preserve pores/blemish detail without timeout
+const JPEG_QUALITY = 0.92;
+
+type CameraFacing = 'front' | 'back';
+type ScanStage = 'capture' | 'preview' | 'analyzing' | 'error';
+
+interface CapturedFacePhoto {
+  uri: string;
+  base64: string;
+  mimeType: string;
+  width?: number;
+  height?: number;
+  sizeKB: number;
+  sourceLabel: string;
+}
+
+interface ScanErrorState {
+  title: string;
+  message: string;
+  retryable: boolean;
+  isFaceRejection: boolean;
+}
+
+const resizeImageOnWeb = (
+  src: string,
+  maxEdge: number,
+  quality: number
+): Promise<{ uri: string; base64: string; width: number; height: number }> =>
+  new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const origW = img.naturalWidth || img.width;
+        const origH = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxEdge / Math.max(origW, origH, 1));
+        const targetW = Math.max(1, Math.round(origW * scale));
+        const targetH = Math.max(1, Math.round(origH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Không thể khởi tạo bộ xử lý ảnh trên trình duyệt.'));
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const { cleanBase64 } = sanitizeBase64Image(dataUrl);
+        resolve({ uri: dataUrl, base64: cleanBase64, width: targetW, height: targetH });
+      } catch (e) {
+        reject(e);
+      }
+    };
+    img.onerror = () => reject(new Error('Không thể đọc dữ liệu hình ảnh đã chọn.'));
+    img.src = src;
+  });
 
 export const CameraScanModal: React.FC = () => {
-  const { setCurrentScreen, saveNewScan, user, latestScan, isGeminiReady } = useApp();
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [scanProgress, setScanProgress] = useState<number>(0);
-  const [scanStepText, setScanStepText] = useState<string>(
-    Platform.OS === 'web'
-      ? 'Đặt khuôn mặt thật vào khung hình oval hoặc tải ảnh chân dung lên'
-      : 'Nhấn nút chụp chính giữa để mở Camera trước chụp khuôn mặt thật'
+  const { setCurrentScreen, saveNewScan, user } = useApp();
+
+  const [stage, setStage] = useState<ScanStage>('capture');
+  const [cameraFacing, setCameraFacing] = useState<CameraFacing>('front');
+  const [capturedPhoto, setCapturedPhoto] = useState<CapturedFacePhoto | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>(
+    'Căn khuôn mặt vào khung oval nơi đủ sáng tự nhiên'
   );
-  const [flashOn, setFlashOn] = useState<boolean>(false);
-  const [capturedImageUri, setCapturedImageUri] = useState<any>(null);
-  const [capturedBase64, setCapturedBase64] = useState<string | undefined>(undefined);
-  const [capturedMimeType, setCapturedMimeType] = useState<string | undefined>(undefined);
-  const [webcamReady, setWebcamReady] = useState<boolean>(false);
+  const [errorState, setErrorState] = useState<ScanErrorState | null>(null);
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState<boolean>(false);
 
-  const scanAnim = useRef(new Animated.Value(0)).current;
-  const webVideoRef = useRef<any>(null);
-  const webStreamRef = useRef<any>(null);
+  // Web Live Camera Refs & State
+  const videoRef = useRef<any>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [isWebCameraActive, setIsWebCameraActive] = useState<boolean>(false);
+  const [webCameraError, setWebCameraError] = useState<string | null>(null);
 
-  // Initialize live WebRTC webcam on Web
+  const scanLineAnim = useRef(new Animated.Value(0)).current;
+
+  // Reset transient state cleanly on mount
   useEffect(() => {
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.mediaDevices) {
-      let mounted = true;
-      navigator.mediaDevices
-        .getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 640 } },
-          audio: false,
-        })
-        .then(stream => {
-          if (!mounted) {
-            stream.getTracks().forEach(t => t.stop());
-            return;
-          }
-          webStreamRef.current = stream;
-          if (webVideoRef.current) {
-            webVideoRef.current.srcObject = stream;
-            webVideoRef.current.play().catch(() => {});
-            setWebcamReady(true);
-            setScanStepText('Camera trực tiếp đã sẵn sàng · Nhấn nút chụp để phân tích khuôn mặt');
-          }
-        })
-        .catch(() => {
-          setWebcamReady(false);
-          setScanStepText('Hãy nhấn "Tải ảnh khuôn mặt" để chọn ảnh chân dung thật của bạn');
-        });
-
-      return () => {
-        mounted = false;
-        if (webStreamRef.current) {
-          webStreamRef.current.getTracks().forEach((t: any) => t.stop());
-        }
-      };
-    }
+    setStage('capture');
+    setCapturedPhoto(null);
+    setErrorState(null);
   }, []);
 
+  // Animated laser beam during analyzing stage
   useEffect(() => {
-    let animation: Animated.CompositeAnimation | null = null;
-    if (isScanning) {
-      animation = Animated.loop(
+    let anim: Animated.CompositeAnimation | null = null;
+    if (stage === 'analyzing') {
+      scanLineAnim.setValue(0);
+      anim = Animated.loop(
         Animated.sequence([
-          Animated.timing(scanAnim, {
+          Animated.timing(scanLineAnim, {
             toValue: 1,
-            duration: 1100,
-            useNativeDriver: Platform.OS !== 'web',
+            duration: 1500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
           }),
-          Animated.timing(scanAnim, {
+          Animated.timing(scanLineAnim, {
             toValue: 0,
-            duration: 1100,
-            useNativeDriver: Platform.OS !== 'web',
+            duration: 1500,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
           }),
         ])
       );
-      animation.start();
-    } else {
-      scanAnim.setValue(0);
+      anim.start();
     }
     return () => {
-      animation?.stop();
+      if (anim) anim.stop();
     };
-  }, [isScanning, scanAnim]);
+  }, [stage, scanLineAnim]);
 
-  const runAnalysisPipeline = async (
-    imgUri: any,
-    base64Data?: string,
-    mimeType?: string
-  ) => {
-    if (isScanning) return;
-    setIsScanning(true);
-    setScanProgress(18);
-    setScanStepText('Đang trích xuất đặc trưng sinh trắc học từ ảnh khuôn mặt thật...');
+  const stopWebCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    setIsWebCameraActive(false);
+  }, []);
 
-    const t1 = setTimeout(() => {
-      setScanProgress(52);
-      setScanStepText('Đo lường độ ẩm biểu bì, lỗ chân lông vùng T, sắc tố & độ dịu da...');
-    }, 750);
+  const startWebCamera = useCallback(
+    async (facing: CameraFacing) => {
+      if (Platform.OS !== 'web') return;
+      stopWebCamera();
+      try {
+        if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: facing === 'back' ? 'environment' : 'user',
+              width: { ideal: MAX_CAPTURE_EDGE },
+              height: { ideal: MAX_CAPTURE_EDGE },
+            },
+            audio: false,
+          });
+          streamRef.current = stream;
+          setIsWebCameraActive(true);
+          setWebCameraError(null);
+          setTimeout(() => {
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              videoRef.current.play?.().catch(() => {});
+            }
+          }, 80);
+        } else {
+          setWebCameraError(
+            'Trình duyệt không hỗ trợ webcam trực tiếp. Hãy chọn "Tải ảnh rõ nét từ máy".'
+          );
+        }
+      } catch {
+        setWebCameraError(
+          'Chưa cấp quyền Camera trên trình duyệt. Bạn có thể cấp quyền hoặc tải ảnh khuôn mặt trực tiếp.'
+        );
+      }
+    },
+    [stopWebCamera]
+  );
 
-    const t2 = setTimeout(() => {
-      setScanProgress(85);
-      setScanStepText('Đang lập phác đồ Liệu trình Sáng · Tối · Tuần phù hợp với khuôn mặt...');
-    }, 1500);
+  useEffect(() => {
+    if (Platform.OS === 'web' && stage === 'capture') {
+      startWebCamera(cameraFacing);
+    }
+    return () => {
+      stopWebCamera();
+    };
+  }, [cameraFacing, stage, startWebCamera, stopWebCamera]);
 
+  const handleToggleCameraFacing = () => {
+    setCameraFacing(prev => (prev === 'front' ? 'back' : 'front'));
+  };
+
+  /**
+   * Preserves sharp skin details (pores, acne, texture) by avoiding square crop re-encoding
+   * and only downscaling oversized photos (e.g. 12MP) to max 1440px long edge at 0.92 JPEG.
+   */
+  const prepareSharpFacePhoto = async (
+    asset: ImagePicker.ImagePickerAsset,
+    sourceLabel: string
+  ): Promise<CapturedFacePhoto> => {
+    const origW = asset.width || 0;
+    const origH = asset.height || 0;
+    const longEdge = Math.max(origW, origH);
+    const mimeRaw = asset.mimeType || 'image/jpeg';
+    const isStandardWebMime = /^image\/(jpeg|jpg|png)$/i.test(mimeRaw);
+
+    if (Platform.OS !== 'web') {
+      const needsResizeOrConvert =
+        longEdge > MAX_CAPTURE_EDGE || !asset.base64 || !isStandardWebMime;
+
+      if (needsResizeOrConvert) {
+        const context = ImageManipulator.manipulate(asset.uri);
+        if (longEdge > MAX_CAPTURE_EDGE) {
+          if (origW >= origH) {
+            context.resize({ width: MAX_CAPTURE_EDGE });
+          } else {
+            context.resize({ height: MAX_CAPTURE_EDGE });
+          }
+        }
+        const rendered = await context.renderAsync();
+        const saved = await rendered.saveAsync({
+          format: SaveFormat.JPEG,
+          compress: JPEG_QUALITY,
+          base64: true,
+        });
+        const { cleanBase64, approxBytes } = sanitizeBase64Image(saved.base64);
+        return {
+          uri: saved.uri,
+          base64: cleanBase64,
+          mimeType: 'image/jpeg',
+          width: saved.width,
+          height: saved.height,
+          sizeKB: Math.round(approxBytes / 1024),
+          sourceLabel,
+        };
+      }
+
+      const { cleanBase64, approxBytes } = sanitizeBase64Image(asset.base64 || undefined);
+      return {
+        uri: asset.uri,
+        base64: cleanBase64,
+        mimeType: mimeRaw === 'image/jpg' ? 'image/jpeg' : mimeRaw,
+        width: origW || undefined,
+        height: origH || undefined,
+        sizeKB: Math.round(approxBytes / 1024),
+        sourceLabel,
+      };
+    }
+
+    // Web gallery photo normalization via high-quality offscreen canvas
+    const src =
+      asset.uri ||
+      (asset.base64 ? `data:${mimeRaw};base64,${sanitizeBase64Image(asset.base64).cleanBase64}` : '');
+    const resized = await resizeImageOnWeb(src, MAX_CAPTURE_EDGE, JPEG_QUALITY);
+    const { cleanBase64, approxBytes } = sanitizeBase64Image(resized.base64);
+    return {
+      uri: resized.uri,
+      base64: cleanBase64,
+      mimeType: 'image/jpeg',
+      width: resized.width,
+      height: resized.height,
+      sizeKB: Math.round(approxBytes / 1024),
+      sourceLabel,
+    };
+  };
+
+  const enterPreviewWithPhoto = (photo: CapturedFacePhoto) => {
+    stopWebCamera();
+    setErrorState(null);
+    setCapturedPhoto(photo);
+    setStage('preview');
+    setStatusMessage('Kiểm tra độ nét ảnh khuôn mặt trước khi gửi phân tích');
+  };
+
+  const handleRetakePhoto = () => {
+    setErrorState(null);
+    setCapturedPhoto(null);
+    setStage('capture');
+    setStatusMessage('Căn khuôn mặt vào khung oval nơi đủ sáng tự nhiên');
+  };
+
+  const handleCaptureFromWebCamera = () => {
+    if (!videoRef.current || !isWebCameraActive) {
+      handlePickFromGallery();
+      return;
+    }
     try {
-      const [newScan] = await Promise.all([
-        analyzeFaceWithAI({
-          imageUri: imgUri,
-          base64Image: base64Data,
-          mimeType: mimeType || 'image/jpeg',
-          userProfile: user,
-          previousScan: latestScan,
-          lightingCondition: flashOn ? 'bright' : 'natural',
-        }),
-        new Promise(res => setTimeout(res, 2200)),
-      ]);
+      const video = videoRef.current as HTMLVideoElement;
+      const rawW = video.videoWidth || 1280;
+      const rawH = video.videoHeight || 960;
+      const scale = Math.min(1, MAX_CAPTURE_EDGE / Math.max(rawW, rawH, 1));
+      const targetW = Math.max(1, Math.round(rawW * scale));
+      const targetH = Math.max(1, Math.round(rawH * scale));
 
-      clearTimeout(t1);
-      clearTimeout(t2);
-      setScanProgress(100);
-      saveNewScan(newScan);
-      setIsScanning(false);
-      setCurrentScreen('scan_result');
-    } catch {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      setIsScanning(false);
-      setScanStepText('Có lỗi khi phân tích ảnh, vui lòng thử lại.');
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Không thể chụp khung hình từ camera.');
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (cameraFacing === 'front') {
+        ctx.translate(targetW, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+      const { cleanBase64, approxBytes } = sanitizeBase64Image(dataUrl);
+
+      enterPreviewWithPhoto({
+        uri: dataUrl,
+        base64: cleanBase64,
+        mimeType: 'image/jpeg',
+        width: targetW,
+        height: targetH,
+        sizeKB: Math.round(approxBytes / 1024),
+        sourceLabel: cameraFacing === 'back' ? 'Camera sau' : 'Camera trước',
+      });
+    } catch (err: any) {
+      setErrorState({
+        title: 'Không thể chụp ảnh từ webcam',
+        message: err?.message || 'Vui lòng thử chụp lại hoặc tải ảnh rõ nét từ thư viện.',
+        retryable: false,
+        isFaceRejection: false,
+      });
+      setStage('error');
     }
   };
 
-  // Capture photo from real native Front Camera (Mobile) or Live Webcam (Web)
-  const handleOpenRealCamera = async () => {
-    if (isScanning) return;
-
-    // 1. If on Web and live webcam is streaming, capture frame directly from webcam
-    if (Platform.OS === 'web' && webcamReady && webVideoRef.current && !capturedImageUri) {
-      try {
-        const video = webVideoRef.current;
-        const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth || 640;
-        canvas.height = video.videoHeight || 640;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-          const rawBase64 = dataUrl.split(',')[1];
-          const uriObj = { uri: dataUrl };
-          setCapturedImageUri(uriObj);
-          setCapturedBase64(rawBase64);
-          setCapturedMimeType('image/jpeg');
-          await runAnalysisPipeline(uriObj, rawBase64, 'image/jpeg');
-          return;
-        }
-      } catch {
-        // Fallback below
-      }
-    }
-
-    // 2. If user already captured/selected a photo, analyze it now
-    if (capturedImageUri) {
-      await runAnalysisPipeline(capturedImageUri, capturedBase64, capturedMimeType);
+  const handleLaunchNativeCamera = async () => {
+    if (Platform.OS === 'web') {
+      handleCaptureFromWebCamera();
       return;
     }
 
-    // 3. On Mobile (Android/iOS): Request camera permission and open native front camera
     try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) {
-        setScanStepText('Vui lòng cấp quyền truy cập Camera hoặc chọn ảnh từ Thư viện ảnh.');
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        setErrorState({
+          title: 'Cần cấp quyền truy cập Camera',
+          message:
+            'Vui lòng cho phép PureSkin sử dụng Camera trong cài đặt thiết bị hoặc chọn ảnh khuôn mặt rõ nét từ thư viện.',
+          retryable: false,
+          isFaceRejection: false,
+        });
+        setStage('error');
         return;
       }
 
       const result = await ImagePicker.launchCameraAsync({
-        cameraType: ImagePicker.CameraType.front,
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.85,
+        mediaTypes: ['images'],
+        allowsEditing: false, // Preserve original sharpness — avoid Android/iOS square crop compression
+        quality: 0.95,
         base64: true,
+        exif: false,
+        cameraType:
+          cameraFacing === 'back'
+            ? ImagePicker.CameraType.back
+            : ImagePicker.CameraType.front,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        const uriObj = { uri: asset.uri };
-        setCapturedImageUri(uriObj);
-        setCapturedBase64(asset.base64 || undefined);
-        setCapturedMimeType(asset.mimeType || 'image/jpeg');
-        await runAnalysisPipeline(uriObj, asset.base64 || undefined, asset.mimeType || 'image/jpeg');
+        setIsProcessingPhoto(true);
+        try {
+          const prepared = await prepareSharpFacePhoto(
+            result.assets[0],
+            cameraFacing === 'back' ? 'Camera sau' : 'Camera trước'
+          );
+          enterPreviewWithPhoto(prepared);
+        } finally {
+          setIsProcessingPhoto(false);
+        }
       }
-    } catch {
-      // If device has no camera (e.g. desktop without webcam), open image picker
-      await handlePickFromGallery();
+    } catch (err: any) {
+      setIsProcessingPhoto(false);
+      setErrorState({
+        title: 'Không mở được Camera',
+        message: err?.message || 'Vui lòng thử lại hoặc tải ảnh khuôn mặt từ thư viện.',
+        retryable: false,
+        isFaceRejection: false,
+      });
+      setStage('error');
     }
   };
 
-  // Pick a real face photo from device gallery
   const handlePickFromGallery = async () => {
-    if (isScanning) return;
     try {
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          setErrorState({
+            title: 'Cần cấp quyền Thư viện ảnh',
+            message: 'Vui lòng cấp quyền truy cập thư viện ảnh để chọn ảnh khuôn mặt rõ nét.',
+            retryable: false,
+            isFaceRejection: false,
+          });
+          setStage('error');
+          return;
+        }
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.85,
+        allowsEditing: false, // Keep native resolution & fine skin details intact
+        quality: 0.95,
         base64: true,
+        exif: false,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        const uriObj = { uri: asset.uri };
-        setCapturedImageUri(uriObj);
-        setCapturedBase64(asset.base64 || undefined);
-        setCapturedMimeType(asset.mimeType || 'image/jpeg');
-        await runAnalysisPipeline(uriObj, asset.base64 || undefined, asset.mimeType || 'image/jpeg');
+        setIsProcessingPhoto(true);
+        try {
+          const prepared = await prepareSharpFacePhoto(result.assets[0], 'Thư viện ảnh');
+          enterPreviewWithPhoto(prepared);
+        } finally {
+          setIsProcessingPhoto(false);
+        }
       }
-    } catch {
-      setScanStepText('Không thể mở thư viện ảnh. Vui lòng kiểm tra quyền truy cập.');
+    } catch (err: any) {
+      setIsProcessingPhoto(false);
+      setErrorState({
+        title: 'Không thể tải ảnh từ thư viện',
+        message: err?.message || 'Vui lòng chọn lại một bức ảnh khuôn mặt rõ nét (JPEG/PNG).',
+        retryable: false,
+        isFaceRejection: false,
+      });
+      setStage('error');
     }
   };
 
-  const handleRetake = () => {
-    if (isScanning) return;
-    setCapturedImageUri(null);
-    setCapturedBase64(undefined);
-    setScanProgress(0);
-    setScanStepText(
-      Platform.OS === 'web' && webcamReady
-        ? 'Camera trực tiếp đã sẵn sàng · Nhấn nút chụp để phân tích khuôn mặt'
-        : 'Nhấn nút chụp chính giữa để mở Camera trước chụp khuôn mặt thật'
-    );
+  const handleStartAnalysis = async () => {
+    if (!capturedPhoto) return;
+
+    // Clear previous error & start fresh AI vision analysis
+    setErrorState(null);
+    setStage('analyzing');
+    setStatusMessage('Đang kiểm tra độ nét khuôn mặt & đọc cấu trúc da...');
+
+    const progressTimer = setTimeout(() => {
+      setStatusMessage('Đang phân tích vùng trán, mũi, hai má, cằm & tính 7 chỉ số...');
+    }, 1500);
+
+    try {
+      const result = await analyzeFaceWithAI({
+        imageUri: capturedPhoto.uri,
+        base64Image: capturedPhoto.base64,
+        mimeType: capturedPhoto.mimeType,
+        userProfile: user,
+      });
+
+      clearTimeout(progressTimer);
+      setStatusMessage('Hoàn tất chẩn đoán da! Đang mở báo cáo chi tiết...');
+      saveNewScan(result);
+      setTimeout(() => {
+        setCurrentScreen('scan_result');
+      }, 250);
+    } catch (err: any) {
+      clearTimeout(progressTimer);
+      console.error('[CameraScanModal] Face analysis failed:', err);
+
+      if (err instanceof FaceAnalysisError) {
+        const isFaceRejection = err.code === 'INVALID_FACE' || err.code === 'INVALID_IMAGE';
+        setErrorState({
+          title: isFaceRejection
+            ? 'Ảnh chưa đủ điều kiện phân tích'
+            : 'Không thể hoàn tất phân tích AI',
+          message: err.message,
+          retryable: err.retryable,
+          isFaceRejection,
+        });
+      } else {
+        setErrorState({
+          title: 'Lỗi phân tích khuôn mặt',
+          message:
+            err?.message ||
+            'Đã xảy ra sự cố khi gửi ảnh phân tích. Vui lòng thử phân tích lại.',
+          retryable: true,
+          isFaceRejection: false,
+        });
+      }
+      setStage('error');
+    }
   };
 
-  const translateY = scanAnim.interpolate({
+  const translateY = scanLineAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-130, 130],
+    outputRange: [0, 270],
   });
 
-  return (
-    <ScreenContainer edges={['top', 'bottom']} backgroundColor="#0B0F19" statusBarStyle="light">
-      {/* Top Controls */}
-      <View style={styles.topControls}>
-        <TouchableOpacity
-          style={styles.iconCircle}
-          onPress={() => setCurrentScreen('main')}
-          disabled={isScanning}
-        >
-          <Ionicons name="close" size={24} color="#FFFFFF" />
-        </TouchableOpacity>
+  const handleClose = () => {
+    stopWebCamera();
+    setCurrentScreen('main');
+  };
 
-        <View style={styles.aiBadgePill}>
-          <View style={styles.aiPulseDot} />
-          <Text style={styles.topTitle}>
-            Chẩn đoán & Phân tích da mặt thật
-          </Text>
+  return (
+    <View style={styles.container}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        {/* Top Header */}
+        <View style={styles.topBar}>
+          <TouchableOpacity
+            style={styles.closeBtn}
+            onPress={handleClose}
+            disabled={stage === 'analyzing'}
+          >
+            <Ionicons name="close" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          <View style={styles.headerBadge}>
+            <View
+              style={[
+                styles.liveDot,
+                stage === 'error' && { backgroundColor: '#F87171' },
+                stage === 'preview' && { backgroundColor: '#38BDF8' },
+              ]}
+            />
+            <Text style={styles.headerBadgeText}>
+              {stage === 'analyzing'
+                ? 'Đang phân tích da...'
+                : stage === 'preview'
+                ? 'Kiểm tra độ nét ảnh'
+                : stage === 'error'
+                ? 'Cần kiểm tra lại'
+                : cameraFacing === 'back'
+                ? 'Camera sau · Nét cao'
+                : 'Camera trước'}
+            </Text>
+          </View>
+
+          {stage === 'capture' ? (
+            <TouchableOpacity
+              style={styles.switchCamBtn}
+              onPress={handleToggleCameraFacing}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="camera-reverse-outline" size={20} color="#FFFFFF" />
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 40 }} />
+          )}
         </View>
 
-        <TouchableOpacity
-          style={[styles.iconCircle, flashOn && styles.iconCircleActive]}
-          onPress={() => setFlashOn(!flashOn)}
-          disabled={isScanning}
+        {/* Camera / Preview / Error Stage */}
+        <ScrollView
+          contentContainerStyle={styles.stageScrollContent}
+          showsVerticalScrollIndicator={false}
         >
-          <Ionicons
-            name={flashOn ? 'flash' : 'flash-off'}
-            size={20}
-            color={flashOn ? colors.primary : '#FFFFFF'}
-          />
-        </TouchableOpacity>
-      </View>
+          {/* Lighting & Anti-Beautify Tip Banner */}
+          {stage === 'capture' && (
+            <View style={styles.guidanceBanner}>
+              <Ionicons name="sunny-outline" size={16} color="#55DBBA" />
+              <Text style={styles.guidanceText}>
+                Chụp nơi đủ sáng, tránh ngược sáng. Nên dùng{' '}
+                <Text style={styles.guidanceHighlight}>Camera sau</Text> để tắt làm mịn tự động và giữ rõ lỗ chân lông.
+              </Text>
+            </View>
+          )}
 
-      {/* Camera Viewfinder Area */}
-      <View style={styles.cameraViewport}>
-        <View style={styles.faceGuideContainer}>
-          {capturedImageUri ? (
-            <Image
-              source={capturedImageUri}
-              style={styles.cameraPreviewImage}
-              resizeMode="cover"
-            />
-          ) : Platform.OS === 'web' ? (
-            <View style={styles.webVideoWrapper}>
-              {React.createElement('video', {
-                ref: webVideoRef,
-                autoPlay: true,
-                playsInline: true,
-                muted: true,
-                style: {
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  transform: 'scaleX(-1)',
-                },
-              })}
-              {!webcamReady && (
-                <View style={styles.emptyCameraOverlay}>
-                  <Ionicons name="camera-outline" size={52} color={colors.primary} />
-                  <Text style={styles.emptyCameraTitle}>Chụp hoặc Tải ảnh khuôn mặt thật</Text>
-                  <Text style={styles.emptyCameraSub}>
-                    Hệ thống sẽ phân tích 7 chỉ số da & thiết lập liệu trình điều trị riêng cho bạn
+          {/* Camera Toggle Pill on Capture Stage */}
+          {stage === 'capture' && (
+            <View style={styles.cameraSelectorRow}>
+              <TouchableOpacity
+                style={[
+                  styles.cameraOptionPill,
+                  cameraFacing === 'front' && styles.cameraOptionPillActive,
+                ]}
+                onPress={() => setCameraFacing('front')}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="person-circle-outline"
+                  size={16}
+                  color={cameraFacing === 'front' ? '#0F172A' : '#CBD5E1'}
+                />
+                <Text
+                  style={[
+                    styles.cameraOptionText,
+                    cameraFacing === 'front' && styles.cameraOptionTextActive,
+                  ]}
+                >
+                  Camera trước
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.cameraOptionPill,
+                  cameraFacing === 'back' && styles.cameraOptionPillActive,
+                ]}
+                onPress={() => setCameraFacing('back')}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name="aperture-outline"
+                  size={16}
+                  color={cameraFacing === 'back' ? '#0F172A' : '#CBD5E1'}
+                />
+                <Text
+                  style={[
+                    styles.cameraOptionText,
+                    cameraFacing === 'back' && styles.cameraOptionTextActive,
+                  ]}
+                >
+                  Camera sau (Khuyên dùng)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Main Viewfinder / Sharp Preview Frame */}
+          <View style={styles.scannerStage}>
+            <View
+              style={[
+                styles.viewfinderBox,
+                stage === 'preview' && styles.viewfinderBoxPreview,
+                stage === 'error' && styles.viewfinderBoxError,
+              ]}
+            >
+              {capturedPhoto ? (
+                <Image
+                  source={{ uri: capturedPhoto.uri }}
+                  style={styles.capturedImage}
+                  resizeMode="cover"
+                />
+              ) : Platform.OS === 'web' && isWebCameraActive ? (
+                React.createElement('video', {
+                  ref: videoRef,
+                  autoPlay: true,
+                  playsInline: true,
+                  muted: true,
+                  style: {
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    transform: cameraFacing === 'front' ? 'scaleX(-1)' : 'none',
+                  },
+                })
+              ) : (
+                <View style={styles.mobileCameraPlaceholder}>
+                  <View style={styles.cameraIconCircle}>
+                    <Ionicons
+                      name={cameraFacing === 'back' ? 'aperture-outline' : 'camera-outline'}
+                      size={44}
+                      color={colors.primary}
+                    />
+                  </View>
+                  <Text style={styles.placeholderTitle}>
+                    {Platform.OS === 'web'
+                      ? webCameraError || 'Đang khởi động camera...'
+                      : cameraFacing === 'back'
+                      ? 'Sẵn sàng chụp bằng Camera sau'
+                      : 'Sẵn sàng chụp bằng Camera trước'}
+                  </Text>
+                  <Text style={styles.placeholderSub}>
+                    {Platform.OS === 'web'
+                      ? 'Cấp quyền camera hoặc tải ảnh khuôn mặt rõ nét từ máy tính để phân tích.'
+                      : 'Ảnh được giữ độ phân giải gốc (không nén vuông, không làm mịn) để AI đọc chính xác mụn, lỗ chân lông và sắc tố.'}
                   </Text>
                 </View>
               )}
-            </View>
-          ) : (
-            <TouchableOpacity
-              style={styles.emptyCameraOverlay}
-              activeOpacity={0.85}
-              onPress={handleOpenRealCamera}
-            >
-              <View style={styles.cameraPulseCircle}>
-                <Ionicons name="camera" size={44} color={colors.primary} />
-              </View>
-              <Text style={styles.emptyCameraTitle}>Chạm để mở Camera trước</Text>
-              <Text style={styles.emptyCameraSub}>
-                Chụp trực tiếp khuôn mặt mộc ở nơi đủ ánh sáng để AI chẩn đoán chính xác
-              </Text>
-            </TouchableOpacity>
-          )}
 
-          {/* Facial Landmark Detection Points Overlay */}
-          {(capturedImageUri || webcamReady) && (
+              {/* Oval Face Alignment Guide on Capture */}
+              {stage === 'capture' && (
+                <View style={styles.ovalOverlay} pointerEvents="none">
+                  <View style={styles.faceOval} />
+                </View>
+              )}
+
+              {/* Animated Scan Beam on Analyzing */}
+              {stage === 'analyzing' && (
+                <Animated.View
+                  style={[styles.scanLaser, { transform: [{ translateY }] }]}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Corner Brackets */}
+              <View style={[styles.corner, styles.topLeft]} pointerEvents="none" />
+              <View style={[styles.corner, styles.topRight]} pointerEvents="none" />
+              <View style={[styles.corner, styles.bottomLeft]} pointerEvents="none" />
+              <View style={[styles.corner, styles.bottomRight]} pointerEvents="none" />
+
+              {/* Sharpness / Metadata Badge on Preview */}
+              {capturedPhoto && (stage === 'preview' || stage === 'error') && (
+                <View style={styles.photoMetaBadge}>
+                  <Ionicons name="checkmark-circle" size={14} color="#55DBBA" />
+                  <Text style={styles.photoMetaText}>
+                    {capturedPhoto.sourceLabel}
+                    {capturedPhoto.width && capturedPhoto.height
+                      ? ` · ${capturedPhoto.width}×${capturedPhoto.height}`
+                      : ''}
+                    {capturedPhoto.sizeKB > 0 ? ` · ${capturedPhoto.sizeKB} KB` : ''}
+                  </Text>
+                </View>
+              )}
+
+              {/* Loading Overlay while preparing sharp photo */}
+              {isProcessingPhoto && (
+                <View style={styles.processingOverlay}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text style={styles.processingText}>Đang chuẩn hóa ảnh sắc nét...</Text>
+                </View>
+              )}
+            </View>
+
+            {/* Preview Checklist Note */}
+            {stage === 'preview' && (
+              <View style={styles.previewChecklist}>
+                <Ionicons name="eye-outline" size={16} color="#55DBBA" />
+                <Text style={styles.previewChecklistText}>
+                  Kiểm tra xem ảnh có rõ chi tiết da, không bị mờ rung hay quá tối trước khi nhấn{' '}
+                  <Text style={{ fontWeight: '700', color: '#FFFFFF' }}>Phân tích ngay</Text>.
+                </Text>
+              </View>
+            )}
+
+            {/* Analyzing Progress Pill */}
+            {stage === 'analyzing' && (
+              <View style={styles.analyzingBox}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={styles.analyzingText}>{statusMessage}</Text>
+              </View>
+            )}
+
+            {/* Explicit Error Card (NO Silent Fallback!) */}
+            {stage === 'error' && errorState && (
+              <View style={styles.errorCard}>
+                <View style={styles.errorHeaderRow}>
+                  <Ionicons
+                    name={errorState.isFaceRejection ? 'alert-circle' : 'cloud-offline'}
+                    size={20}
+                    color="#FCA5A5"
+                  />
+                  <Text style={styles.errorTitle}>{errorState.title}</Text>
+                </View>
+                <Text style={styles.errorMessage}>{errorState.message}</Text>
+                {errorState.isFaceRejection && (
+                  <Text style={styles.errorHint}>
+                    Mẹo: Đứng trước nguồn sáng đều, bỏ kính/khẩu trang, giữ chắc tay hoặc chuyển sang Camera sau.
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* Bottom Action Controls */}
+        <View style={styles.bottomControls}>
+          {stage === 'capture' && (
             <>
-              <View style={styles.landmarkPoint1} />
-              <View style={styles.landmarkPoint2} />
-              <View style={styles.landmarkPoint3} />
-              <View style={styles.landmarkPoint4} />
+              <TouchableOpacity
+                style={styles.primaryCaptureBtn}
+                onPress={handleLaunchNativeCamera}
+                disabled={isProcessingPhoto}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="camera" size={22} color="#0F172A" />
+                <Text style={styles.primaryCaptureBtnText}>
+                  {Platform.OS === 'web' && isWebCameraActive
+                    ? 'Chụp ảnh khuôn mặt ngay'
+                    : cameraFacing === 'back'
+                    ? 'Mở Camera sau chụp ảnh'
+                    : 'Mở Camera trước chụp ảnh'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryActionBtn}
+                onPress={handlePickFromGallery}
+                disabled={isProcessingPhoto}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="images-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.secondaryActionBtnText}>
+                  Chọn ảnh chân dung rõ nét từ thư viện
+                </Text>
+              </TouchableOpacity>
             </>
           )}
 
-          {/* Corner Brackets */}
-          <View style={[styles.corner, styles.topLeft]} />
-          <View style={[styles.corner, styles.topRight]} />
-          <View style={[styles.corner, styles.bottomLeft]} />
-          <View style={[styles.corner, styles.bottomRight]} />
+          {stage === 'preview' && (
+            <View style={styles.previewActionRow}>
+              <TouchableOpacity
+                style={styles.retakeBtn}
+                onPress={handleRetakePhoto}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="refresh-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.retakeBtnText}>Chụp lại</Text>
+              </TouchableOpacity>
 
-          {/* Scanning Laser Line */}
-          {isScanning && (
-            <Animated.View
-              style={[
-                styles.scanBeam,
-                { transform: [{ translateY }] },
-              ]}
-            />
+              <TouchableOpacity
+                style={styles.analyzeNowBtn}
+                onPress={handleStartAnalysis}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="sparkles" size={18} color="#0F172A" />
+                <Text style={styles.analyzeNowBtnText}>Phân tích ngay</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {stage === 'analyzing' && (
+            <View style={styles.analyzingFooterNote}>
+              <Text style={styles.analyzingFooterText}>
+                Đang đọc trực tiếp hình ảnh khuôn mặt thật để chấm điểm 7 chỉ số da...
+              </Text>
+            </View>
+          )}
+
+          {stage === 'error' && errorState && (
+            <View style={styles.errorActionCol}>
+              {errorState.retryable && capturedPhoto ? (
+                <TouchableOpacity
+                  style={styles.primaryCaptureBtn}
+                  onPress={handleStartAnalysis}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="refresh" size={20} color="#0F172A" />
+                  <Text style={styles.primaryCaptureBtnText}>Thử phân tích lại</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              <View style={styles.previewActionRow}>
+                <TouchableOpacity
+                  style={styles.retakeBtn}
+                  onPress={handleRetakePhoto}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="camera-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.retakeBtnText}>Chụp lại ảnh rõ nét</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.retakeBtn}
+                  onPress={handlePickFromGallery}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="images-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.retakeBtnText}>Chọn ảnh khác</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
         </View>
-
-        {/* Lighting & Posture Telemetry Chips */}
-        <View style={styles.telemetryRow}>
-          <View style={styles.telemetryChip}>
-            <Ionicons name="sunny" size={13} color={colors.primary} />
-            <Text style={styles.telemetryText}>Ánh sáng tự nhiên</Text>
-          </View>
-          <View style={styles.telemetryChip}>
-            <Ionicons name="scan-circle" size={13} color={colors.primary} />
-            <Text style={styles.telemetryText}>Góc chính diện</Text>
-          </View>
-          <View style={styles.telemetryChip}>
-            <Ionicons name="medkit" size={13} color={colors.primary} />
-            <Text style={styles.telemetryText}>Chẩn đoán 7 chỉ số</Text>
-          </View>
-        </View>
-
-        {/* Status Pill & Progress */}
-        <View style={styles.statusPill}>
-          <Ionicons
-            name={isScanning ? 'sync' : 'scan-outline'}
-            size={16}
-            color={colors.primary}
-            style={{ marginRight: 6 }}
-          />
-          <Text style={styles.statusText}>
-            {isScanning ? `${scanProgress}% · ${scanStepText}` : scanStepText}
-          </Text>
-        </View>
-      </View>
-
-      {/* Bottom Shutter & Upload Controls */}
-      <View style={styles.bottomControls}>
-        <Text style={styles.instructionSubtext}>
-          Chụp khuôn mặt thật bằng Camera hoặc tải ảnh từ Thư viện để AI chẩn đoán & lập liệu trình
-        </Text>
-
-        <View style={styles.shutterRow}>
-          <TouchableOpacity
-            style={styles.sideActionButton}
-            onPress={handlePickFromGallery}
-            disabled={isScanning}
-          >
-            <View style={styles.sideButtonCircle}>
-              <Ionicons name="images-outline" size={22} color="#FFFFFF" />
-            </View>
-            <Text style={styles.sideActionLabel}>Thư viện ảnh</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.8}
-            disabled={isScanning}
-            onPress={handleOpenRealCamera}
-            style={[styles.shutterOuter, isScanning && { opacity: 0.6 }]}
-          >
-            <View style={styles.shutterInner}>
-              <Ionicons
-                name={capturedImageUri ? 'sparkles' : 'camera'}
-                size={28}
-                color={colors.primaryDark}
-              />
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.sideActionButton}
-            onPress={capturedImageUri ? handleRetake : handleOpenRealCamera}
-            disabled={isScanning}
-          >
-            <View style={styles.sideButtonCircle}>
-              <Ionicons
-                name={capturedImageUri ? 'refresh-outline' : 'camera-reverse-outline'}
-                size={22}
-                color="#FFFFFF"
-              />
-            </View>
-            <Text style={styles.sideActionLabel}>
-              {capturedImageUri ? 'Chụp lại' : 'Mở Camera'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </ScreenContainer>
+      </SafeAreaView>
+    </View>
   );
 };
 
+const FRAME_SIZE = Math.min(SCREEN_WIDTH - 48, 340);
+
 const styles = StyleSheet.create({
-  topControls: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.screenPadding,
-    paddingTop: spacing.sm,
-    height: 56,
+  container: {
+    flex: 1,
+    backgroundColor: colors.background.darkCanvas,
   },
-  iconCircle: {
+  safeArea: {
+    flex: 1,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  closeBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconCircleActive: {
-    backgroundColor: 'rgba(85, 219, 186, 0.25)',
+  switchCamBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(85,219,186,0.2)',
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: 'rgba(85,219,186,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  aiBadgePill: {
+  headerBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.1)',
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: borderRadius.full,
-    borderWidth: 1,
-    borderColor: 'rgba(85, 219, 186, 0.35)',
+    gap: 8,
   },
-  aiPulseDot: {
+  liveDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
     backgroundColor: colors.primary,
-    marginRight: 6,
   },
-  topTitle: {
+  headerBadgeText: {
+    color: colors.text.white,
     fontSize: typography.size.xs,
-    fontWeight: typography.weight.bold,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: '600',
+  },
+  stageScrollContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.md,
+  },
+  guidanceBanner: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: 'rgba(85,219,186,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(85,219,186,0.28)',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: spacing.sm,
+  },
+  guidanceText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#D1FAE5',
+  },
+  guidanceHighlight: {
+    fontWeight: '700',
     color: '#FFFFFF',
   },
-  cameraViewport: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-  },
-  faceGuideContainer: {
-    width: 272,
-    height: 336,
-    borderRadius: 136,
-    overflow: 'hidden',
-    position: 'relative',
-    borderWidth: 2.5,
-    borderColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+  cameraSelectorRow: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: borderRadius.full,
+    padding: 4,
     marginBottom: spacing.md,
-    backgroundColor: '#131B2E',
+    gap: 4,
   },
-  webVideoWrapper: {
+  cameraOptionPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: borderRadius.full,
+    gap: 6,
+  },
+  cameraOptionPillActive: {
+    backgroundColor: colors.primary,
+  },
+  cameraOptionText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#CBD5E1',
+  },
+  cameraOptionTextActive: {
+    color: '#0F172A',
+    fontWeight: '700',
+  },
+  scannerStage: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewfinderBox: {
+    width: FRAME_SIZE,
+    height: Math.round(FRAME_SIZE * 1.18),
+    borderRadius: 28,
+    overflow: 'hidden',
+    backgroundColor: colors.background.darkSurface,
+    borderWidth: 1.5,
+    borderColor: 'rgba(85,219,186,0.35)',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewfinderBoxPreview: {
+    borderColor: colors.primary,
+    borderWidth: 2,
+  },
+  viewfinderBoxError: {
+    borderColor: colors.status.errorLight,
+    borderWidth: 2,
+  },
+  capturedImage: {
     width: '100%',
     height: '100%',
-    position: 'relative',
+  },
+  mobileCameraPlaceholder: {
+    flex: 1,
+    paddingHorizontal: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyCameraOverlay: {
+  cameraIconCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: 'rgba(85,219,186,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(85,219,186,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  placeholderTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  placeholderSub: {
+    color: '#94A3B8',
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  ovalOverlay: {
     position: 'absolute',
     top: 0,
-    left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: '#131B2E',
+    left: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 28,
   },
-  cameraPulseCircle: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: 'rgba(85, 219, 186, 0.14)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(85, 219, 186, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
+  faceOval: {
+    width: FRAME_SIZE * 0.68,
+    height: FRAME_SIZE * 0.88,
+    borderRadius: FRAME_SIZE * 0.44,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(85,219,186,0.7)',
   },
-  emptyCameraTitle: {
-    fontSize: typography.size.md,
-    fontWeight: typography.weight.bold,
-    color: '#FFFFFF',
-    textAlign: 'center',
-    marginBottom: 6,
-    lineHeight: 22,
-  },
-  emptyCameraSub: {
-    fontSize: typography.size.xs,
-    color: 'rgba(255,255,255,0.72)',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  cameraPreviewImage: {
-    width: '100%',
-    height: '100%',
-  },
-  landmarkPoint1: {
+  scanLaser: {
     position: 'absolute',
-    top: '34%',
-    left: '33%',
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
-  },
-  landmarkPoint2: {
-    position: 'absolute',
-    top: '34%',
-    right: '33%',
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
-  },
-  landmarkPoint3: {
-    position: 'absolute',
-    top: '52%',
-    left: '49%',
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FFFFFF',
-  },
-  landmarkPoint4: {
-    position: 'absolute',
-    bottom: '28%',
-    left: '49%',
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
-  },
-  corner: {
-    position: 'absolute',
-    width: 24,
-    height: 24,
-    borderColor: colors.primary,
-  },
-  topLeft: {
-    top: 20,
-    left: 20,
-    borderTopWidth: 3,
-    borderLeftWidth: 3,
-  },
-  topRight: {
-    top: 20,
-    right: 20,
-    borderTopWidth: 3,
-    borderRightWidth: 3,
-  },
-  bottomLeft: {
-    bottom: 20,
-    left: 20,
-    borderBottomWidth: 3,
-    borderLeftWidth: 3,
-  },
-  bottomRight: {
-    bottom: 20,
-    right: 20,
-    borderBottomWidth: 3,
-    borderRightWidth: 3,
-  },
-  scanBeam: {
-    position: 'absolute',
-    width: '100%',
-    height: 4,
+    top: 32,
+    left: 16,
+    right: 16,
+    height: 3,
     backgroundColor: colors.primary,
     shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
+    shadowOpacity: 0.9,
     shadowRadius: 12,
     elevation: 6,
   },
-  telemetryRow: {
+  corner: {
+    position: 'absolute',
+    width: 22,
+    height: 22,
+    borderColor: colors.primary,
+  },
+  topLeft: {
+    top: 14,
+    left: 14,
+    borderTopWidth: 3,
+    borderLeftWidth: 3,
+    borderTopLeftRadius: 8,
+  },
+  topRight: {
+    top: 14,
+    right: 14,
+    borderTopWidth: 3,
+    borderRightWidth: 3,
+    borderTopRightRadius: 8,
+  },
+  bottomLeft: {
+    bottom: 14,
+    left: 14,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+    borderBottomLeftRadius: 8,
+  },
+  bottomRight: {
+    bottom: 14,
+    right: 14,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
+    borderBottomRightRadius: 8,
+  },
+  photoMetaBadge: {
+    position: 'absolute',
+    bottom: 12,
+    alignSelf: 'center',
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    marginBottom: spacing.sm,
-  },
-  telemetryChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: borderRadius.full,
-    gap: 4,
-  },
-  telemetryText: {
-    fontSize: 11,
-    fontWeight: typography.weight.medium,
-    color: 'rgba(255,255,255,0.88)',
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: borderRadius.lg,
-    maxWidth: '94%',
-  },
-  statusText: {
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.medium,
-    color: '#FFFFFF',
-    lineHeight: 18,
-    flexShrink: 1,
-  },
-  bottomControls: {
-    paddingHorizontal: spacing.screenPadding,
-    paddingBottom: 24,
-    alignItems: 'center',
-  },
-  instructionSubtext: {
-    fontSize: typography.size.xs,
-    color: 'rgba(255,255,255,0.75)',
-    textAlign: 'center',
-    marginBottom: spacing.lg,
-    lineHeight: 18,
-  },
-  shutterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    width: '100%',
-  },
-  sideActionButton: {
     alignItems: 'center',
     gap: 6,
-    minWidth: 80,
+    backgroundColor: 'rgba(10,16,25,0.82)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(85,219,186,0.4)',
   },
-  sideButtonCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+  photoMetaText: {
+    color: '#E2E8F0',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  processingOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(10,16,25,0.75)',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
   },
-  sideActionLabel: {
+  processingText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  previewChecklist: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  previewChecklistText: {
+    flex: 1,
+    color: '#CBD5E1',
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  analyzingBox: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 16,
+    backgroundColor: 'rgba(85,219,186,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(85,219,186,0.35)',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  analyzingText: {
+    color: '#E2E8F0',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  errorCard: {
+    width: '100%',
+    maxWidth: 400,
+    marginTop: 14,
+    backgroundColor: 'rgba(239,68,68,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.45)',
+    borderRadius: borderRadius.lg,
+    padding: 14,
+    gap: 6,
+  },
+  errorHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  errorTitle: {
+    color: '#FECACA',
+    fontSize: 14,
+    fontWeight: '700',
+    flex: 1,
+  },
+  errorMessage: {
+    color: '#FEE2E2',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  errorHint: {
+    color: '#CBD5E1',
     fontSize: 12,
-    fontWeight: typography.weight.medium,
-    color: 'rgba(255,255,255,0.9)',
+    lineHeight: 17,
+    marginTop: 2,
   },
-  shutterOuter: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 4,
-    borderColor: colors.primary,
+  bottomControls: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
+    gap: 10,
+    alignItems: 'center',
+  },
+  primaryCaptureBtn: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 4,
+    gap: 10,
+    backgroundColor: colors.primary,
+    paddingVertical: 15,
+    borderRadius: borderRadius.full,
   },
-  shutterInner: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#FFFFFF',
+  primaryCaptureBtnText: {
+    color: colors.text.slateDark,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  secondaryActionBtn: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+    paddingVertical: 13,
+    borderRadius: borderRadius.full,
+  },
+  secondaryActionBtnText: {
+    color: colors.text.white,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  previewActionRow: {
+    width: '100%',
+    maxWidth: 400,
+    flexDirection: 'row',
+    gap: 10,
+  },
+  retakeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    paddingVertical: 14,
+    borderRadius: borderRadius.full,
+  },
+  retakeBtnText: {
+    color: colors.text.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  analyzeNowBtn: {
+    flex: 1.35,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingVertical: 14,
+    borderRadius: borderRadius.full,
+  },
+  analyzeNowBtnText: {
+    color: colors.text.slateDark,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  errorActionCol: {
+    width: '100%',
+    alignItems: 'center',
+    gap: 10,
+  },
+  analyzingFooterNote: {
+    paddingVertical: 10,
+  },
+  analyzingFooterText: {
+    color: '#94A3B8',
+    fontSize: 12.5,
+    textAlign: 'center',
   },
 });

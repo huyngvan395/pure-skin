@@ -1,25 +1,26 @@
 import { Platform } from 'react-native';
 
-const baseFontFamily = Platform.select({
-  ios: 'System',
-  android: 'sans-serif',
-  web: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  default: 'System',
-});
-
-const mediumFontFamily = Platform.select({
-  ios: 'System',
-  android: 'sans-serif-medium',
-  web: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  default: 'System',
-});
+const webInterStack =
+  'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
 export const typography = {
   fontFamily: {
-    regular: baseFontFamily,
-    medium: mediumFontFamily,
-    semibold: mediumFontFamily,
-    bold: baseFontFamily,
+    regular: Platform.select({
+      web: webInterStack,
+      default: 'Inter_400Regular',
+    }),
+    medium: Platform.select({
+      web: webInterStack,
+      default: 'Inter_500Medium',
+    }),
+    semibold: Platform.select({
+      web: webInterStack,
+      default: 'Inter_600SemiBold',
+    }),
+    bold: Platform.select({
+      web: webInterStack,
+      default: 'Inter_700Bold',
+    }),
   },
   size: {
     xs: 12,

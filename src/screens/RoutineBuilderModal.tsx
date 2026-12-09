@@ -28,11 +28,12 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   onClose,
 }) => {
   const { saveCustomRoutine } = useApp();
-  const [currentStep, setCurrentStep] = useState<number>(1); // 1: Intro, 2: Goal & Budget, 3: Canvas, 4: AI Review
+  const [currentStep, setCurrentStep] = useState<number>(1); // 1: Intro, 2: Goal & Budget, 3: Canvas, 4: Select Ingredient Type (45:1527), 5: AI Review
 
   // Step 2 selections
   const [selectedGoal, setSelectedGoal] = useState<string>('acne');
   const [selectedBudget, setSelectedBudget] = useState<string>('medium');
+  const [selectedActiveId, setSelectedActiveId] = useState<string>('vitc');
 
   // Step 3 slots state
   const [morningSteps, setMorningSteps] = useState<RoutineStep[]>([
@@ -113,9 +114,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     ];
 
     const budgets = [
-      { id: 'low', label: 'Thấp', range: '$10 - $30', desc: 'Sản phẩm cơ bản, tiết kiệm' },
-      { id: 'medium', label: 'Trung bình', range: '$30 - $80', desc: 'Mỗi tháng cho chu trình đầy đủ' },
-      { id: 'high', label: 'Cao', range: '$80+', desc: 'Dược mỹ phẩm cao cấp chuyên sâu' },
+      { id: 'low', label: 'Thấp', range: '< 500k', desc: 'Sản phẩm cơ bản, tiết kiệm' },
+      { id: 'medium', label: 'Trung bình', range: '500k - 1.5tr', desc: 'Mỗi tháng cho chu trình đầy đủ' },
+      { id: 'high', label: 'Cao', range: '> 1.5tr', desc: 'Dược mỹ phẩm cao cấp chuyên sâu' },
     ];
 
     return (
@@ -238,13 +239,113 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
           <Text style={styles.backBtnText}>Quay lại</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Button title="Kiểm tra AI & Đánh giá" onPress={() => setCurrentStep(4)} variant="primary" size="md" />
+          <Button title="Chọn thành phần hoạt chất" onPress={() => setCurrentStep(4)} variant="primary" size="md" />
         </View>
       </View>
     </ScrollView>
   );
 
-  // Render Step 4: AI Review (Figma 45:1605)
+  // Render Step 4/5: Select Ingredient Type (Figma 45:1527)
+  const renderSelectIngredient = () => {
+    const actives = [
+      {
+        id: 'vitc',
+        title: 'Serum Vitamin C',
+        subtitle: 'Làm sáng & Chống oxy hóa',
+        product: 'The Ordinary Ascorbic Acid 8%',
+        icon: 'sunny-outline' as const,
+        bg: '#FFF7ED',
+        color: '#EA580C',
+      },
+      {
+        id: 'bha',
+        title: 'BHA',
+        subtitle: 'Tẩy tế bào chết & Chăm sóc lỗ chân lông',
+        product: "Paula's Choice 2% BHA Liquid",
+        icon: 'water-outline' as const,
+        bg: '#EFF6FF',
+        color: '#2563EB',
+      },
+      {
+        id: 'niacinamide',
+        title: 'Niacinamide',
+        subtitle: 'Kiểm soát dầu & Làm mịn',
+        product: 'The Ordinary Niacinamide 10% + Zinc 1%',
+        icon: 'leaf-outline' as const,
+        bg: '#F0FDF4',
+        color: '#16A34A',
+      },
+      {
+        id: 'retinol',
+        title: 'Retinol',
+        subtitle: 'Chống lão hóa & Tái tạo',
+        product: "Paula's Choice Clinical 0.5% Retinol",
+        icon: 'sparkles-outline' as const,
+        bg: '#FAF5FF',
+        color: '#9333EA',
+      },
+    ];
+
+    const handleConfirmIngredient = () => {
+      const chosen = actives.find(a => a.id === selectedActiveId) || actives[0];
+      setMorningSteps(prev =>
+        prev.map(s =>
+          s.order === 3
+            ? { ...s, name: chosen.title, category: chosen.subtitle, productName: chosen.product }
+            : s
+        )
+      );
+      setCurrentStep(5);
+    };
+
+    return (
+      <ScrollView contentContainerStyle={styles.scrollStepContent} showsVerticalScrollIndicator={false}>
+        <Text style={styles.sectionHeading}>Chọn thành phần cụ thể cho bước dưỡng da</Text>
+        <Text style={[styles.heroSubtitle, { textAlign: 'left', marginBottom: 16 }]}>
+          Lựa chọn hoạt chất trọng tâm để AI tối ưu nồng độ và cảnh báo xung đột với các bước còn lại.
+        </Text>
+
+        <View style={{ gap: 12, marginBottom: 24 }}>
+          {actives.map(item => {
+            const isSelected = selectedActiveId === item.id;
+            return (
+              <TouchableOpacity
+                key={item.id}
+                onPress={() => setSelectedActiveId(item.id)}
+                activeOpacity={0.85}
+                style={[
+                  styles.activePickCard,
+                  isSelected && styles.activePickCardSelected,
+                ]}
+              >
+                <View style={[styles.activePickIcon, { backgroundColor: item.bg }]}>
+                  <Ionicons name={item.icon} size={22} color={item.color} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.activePickTitle}>{item.title}</Text>
+                  <Text style={styles.activePickSub}>{item.subtitle}</Text>
+                </View>
+                <View style={[styles.activeRadio, isSelected && styles.activeRadioSelected]}>
+                  {isSelected && <View style={styles.activeRadioDot} />}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.navRow}>
+          <TouchableOpacity onPress={() => setCurrentStep(3)} style={styles.backBtn}>
+            <Text style={styles.backBtnText}>Quay lại</Text>
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Button title="Xong · Kiểm tra AI" onPress={handleConfirmIngredient} variant="primary" size="md" />
+          </View>
+        </View>
+      </ScrollView>
+    );
+  };
+
+  // Render Step 5/5: AI Review (Figma 45:1605)
   const renderAIReview = () => {
     const totalStepsCount = morningSteps.length + nightSteps.length;
     return (
@@ -318,7 +419,8 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
       case 1: return 'Tạo chu trình mới';
       case 2: return 'Mục tiêu & Ngân sách';
       case 3: return 'Xây dựng chu trình';
-      case 4: return 'AI đánh giá';
+      case 4: return 'Chọn thành phần';
+      case 5: return 'AI đánh giá';
       default: return 'Tạo chu trình';
     }
   };
@@ -328,24 +430,71 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
       <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
         <Header 
           title={getHeaderTitle()} 
+          subtitle={`Bước ${currentStep}/5`}
           onBack={currentStep > 1 ? () => setCurrentStep(prev => prev - 1) : onClose}
-          rightAction={
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={colors.text.secondary} />
-            </TouchableOpacity>
-          }
         />
 
         {currentStep === 1 && renderIntro()}
         {currentStep === 2 && renderGoalBudget()}
         {currentStep === 3 && renderCanvas()}
-        {currentStep === 4 && renderAIReview()}
+        {currentStep === 4 && renderSelectIngredient()}
+        {currentStep === 5 && renderAIReview()}
       </ScreenContainer>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
+  activePickCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+    borderRadius: 14,
+    padding: 14,
+  },
+  activePickCardSelected: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFFCF8',
+  },
+  activePickIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activePickTitle: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+  },
+  activePickSub: {
+    fontSize: 12.5,
+    color: colors.text.subtle,
+    marginTop: 2,
+  },
+  activeRadio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#D1D5DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeRadioSelected: {
+    borderColor: colors.primary,
+  },
+  activeRadioDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: colors.primary,
+  },
   closeBtn: {
     padding: 6,
   },

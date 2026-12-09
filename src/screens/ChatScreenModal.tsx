@@ -22,6 +22,7 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 import { ProductItem } from '../types';
+import { ChatHistoryModal } from './ChatHistoryModal';
 
 export const ChatScreenModal: React.FC = () => {
   const {
@@ -43,6 +44,7 @@ export const ChatScreenModal: React.FC = () => {
 
   const [inputText, setInputText] = useState<string>('');
   const [showMenu, setShowMenu] = useState<boolean>(false);
+  const [showChatHistory, setShowChatHistory] = useState<boolean>(false);
   const [addedIds, setAddedIds] = useState<string[]>([]);
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState<number>(0);
   const scrollViewRef = useRef<any>(null);
@@ -137,7 +139,7 @@ export const ChatScreenModal: React.FC = () => {
           style={styles.backButton}
           onPress={() => setCurrentScreen('main')}
         >
-          <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
+          <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
         </TouchableOpacity>
 
         <View style={styles.headerTitleRow}>
@@ -162,6 +164,14 @@ export const ChatScreenModal: React.FC = () => {
 
         <TouchableOpacity
           style={styles.moreButton}
+          onPress={() => setShowChatHistory(true)}
+          accessibilityLabel="Lịch sử hội thoại"
+        >
+          <Ionicons name="time-outline" size={20} color={colors.teal} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.moreButton}
           onPress={() => setShowMenu(!showMenu)}
         >
           <Ionicons name="ellipsis-vertical" size={20} color={colors.text.secondary} />
@@ -171,6 +181,16 @@ export const ChatScreenModal: React.FC = () => {
       {/* Dropdown Action Menu */}
       {showMenu && (
         <View style={styles.dropdownMenu}>
+          <TouchableOpacity
+            style={styles.dropdownItem}
+            onPress={() => {
+              setShowMenu(false);
+              setShowChatHistory(true);
+            }}
+          >
+            <Ionicons name="time-outline" size={16} color={colors.teal} />
+            <Text style={styles.dropdownItemText}>Lịch sử các cuộc trò chuyện</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.dropdownItem}
             onPress={() =>
@@ -527,6 +547,11 @@ export const ChatScreenModal: React.FC = () => {
           </View>
         </View>
       </Modal>
+      {/* Multi-Session Chat History Modal (Figma 37:4617) */}
+      <ChatHistoryModal
+        visible={showChatHistory}
+        onClose={() => setShowChatHistory(false)}
+      />
     </ScreenContainer>
   );
 };
@@ -543,7 +568,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.white,
   },
   backButton: {
-    padding: spacing.xs,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 4,
   },
   headerTitleRow: {
     flex: 1,

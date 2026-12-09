@@ -20,6 +20,10 @@ import { RoutineStep } from '../types';
 import { RoutineBuilderModal } from './RoutineBuilderModal';
 import { RoutineStepDetailModal } from './RoutineStepDetailModal';
 import { EditRoutineModal } from './EditRoutineModal';
+import { RoutineComplianceCalendarModal } from './RoutineComplianceCalendarModal';
+import { ImportRoutineFlowModal } from './ImportRoutineFlowModal';
+import { WeeklyRoutineModal } from './WeeklyRoutineModal';
+import { RoutineSessionModal } from './RoutineSessionModal';
 
 export const RoutineScreen: React.FC = () => {
   const { routines, toggleRoutineStep } = useApp();
@@ -30,6 +34,10 @@ export const RoutineScreen: React.FC = () => {
 
   // Modals state
   const [showBuilder, setShowBuilder] = useState<boolean>(false);
+  const [showComplianceCalendar, setShowComplianceCalendar] = useState<boolean>(false);
+  const [showImportRoutine, setShowImportRoutine] = useState<boolean>(false);
+  const [showWeeklyDetail, setShowWeeklyDetail] = useState<boolean>(false);
+  const [activeSessionPeriod, setActiveSessionPeriod] = useState<'morning' | 'night' | null>(null);
   const [selectedStep, setSelectedStep] = useState<RoutineStep | null>(null);
   const [editingType, setEditingType] = useState<'morning' | 'night' | 'weekly' | null>(null);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
@@ -39,23 +47,43 @@ export const RoutineScreen: React.FC = () => {
     setTimeout(() => setToastBanner(null), 2600);
   };
 
+  const todayFormatted = (() => {
+    const now = new Date();
+    const weekdays = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+    return `${weekdays[now.getDay()]}, ${now.getDate()} tháng ${now.getMonth() + 1}`;
+  })();
+
+  const morningMins = morning.steps.reduce((acc, s) => acc + (s.durationMinutes || 2), 0);
+  const nightMins = night.steps.reduce((acc, s) => acc + (s.durationMinutes || 2), 0);
+
   return (
     <ScreenContainer edges={['top']} backgroundColor={colors.background.white}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Chu trình hôm nay</Text>
-          <Text style={styles.headerSubtitle}>Đã đồng bộ phác đồ cá nhân hóa AI</Text>
+      {/* Top Utility Row + Spacious Full-Width Title (Synced with Figma 35:602 — Zero Truncation) */}
+      <View style={styles.headerBlock}>
+        <View style={styles.headerTopRow}>
+          <TouchableOpacity
+            style={styles.headerIconBtn}
+            onPress={() => setShowComplianceCalendar(true)}
+            activeOpacity={0.8}
+            accessibilityLabel="Lịch tuân thủ chu trình"
+          >
+            <Ionicons name="calendar-outline" size={20} color={colors.text.primary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.calendarIconBtn}
+            onPress={() => setShowBuilder(true)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="sparkles" size={16} color={colors.text.white} />
+            <Text style={styles.createBtnText}>Tạo mới</Text>
+          </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          style={styles.calendarIconBtn}
-          onPress={() => setShowBuilder(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="sparkles" size={18} color="#FFFFFF" />
-          <Text style={styles.createBtnText}>Tạo mới</Text>
-        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Chu trình hôm nay</Text>
+        <Text style={styles.headerSubtitle}>
+          {todayFormatted} · Phác đồ cá nhân hóa AI
+        </Text>
       </View>
 
       {toastBanner && (
@@ -69,7 +97,7 @@ export const RoutineScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Morning Routine Card */}
+        {/* Morning Routine Card (Synced with Figma 35:602 — Zero Title Clipping) */}
         <Card style={styles.routineCard}>
           <View style={styles.cardHeaderRow}>
             <View style={styles.routineMeta}>
@@ -77,8 +105,7 @@ export const RoutineScreen: React.FC = () => {
                 <Ionicons name="sunny-outline" size={22} color={colors.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.routineTitle} numberOfLines={1}>{morning.title}</Text>
-                <Text style={styles.routineSubtitle} numberOfLines={1}>{morning.subtitle}</Text>
+                <Text style={styles.routineTitle}>Chu trình buổi sáng</Text>
               </View>
             </View>
 
@@ -87,19 +114,19 @@ export const RoutineScreen: React.FC = () => {
                 <Text style={styles.counterText}>
                   {morning.completedSteps}/{morning.totalSteps}
                 </Text>
-                <Text style={styles.counterStatus}>đã xong</Text>
+                <Text style={styles.counterStatus}>đã hoàn thành</Text>
               </View>
               <TouchableOpacity
                 style={styles.editIconBtn}
                 onPress={() => setEditingType('morning')}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Ionicons name="create-outline" size={18} color={colors.text.subtle} />
+                <Ionicons name="create-outline" size={17} color={colors.text.subtle} />
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Progress Bar */}
+          {/* Progress Bar + Step/Duration Meta Row */}
           <View style={styles.progressTrack}>
             <View
               style={[
@@ -110,6 +137,9 @@ export const RoutineScreen: React.FC = () => {
               ]}
             />
           </View>
+          <Text style={styles.routineMetaLine}>
+            {morning.totalSteps} bước · {morningMins} phút
+          </Text>
 
           {/* Checklist */}
           <View style={styles.stepList}>
@@ -156,22 +186,14 @@ export const RoutineScreen: React.FC = () => {
           </View>
 
           <Button
-            title="Tiếp tục chu trình sáng"
+            title="Tiếp tục chu trình"
             size="md"
-            onPress={() => {
-              const nextIncomplete = morning.steps.find(s => !s.completed);
-              if (nextIncomplete) {
-                toggleRoutineStep(morning.id, nextIncomplete.id);
-                showToast(`Đã hoàn thành bước: ${nextIncomplete.name}`);
-              } else {
-                showToast('Tuyệt vời! Bạn đã hoàn thành toàn bộ chu trình buổi sáng!');
-              }
-            }}
+            onPress={() => setActiveSessionPeriod('morning')}
             style={styles.cardButton}
           />
         </Card>
 
-        {/* Night Routine Card */}
+        {/* Night Routine Card (Synced with Figma 35:602 — Zero Title Clipping) */}
         <Card style={styles.routineCard}>
           <View style={styles.cardHeaderRow}>
             <View style={styles.routineMeta}>
@@ -179,8 +201,7 @@ export const RoutineScreen: React.FC = () => {
                 <Ionicons name="moon-outline" size={22} color="#D9534F" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.routineTitle} numberOfLines={1}>{night.title}</Text>
-                <Text style={styles.routineSubtitle} numberOfLines={1}>{night.subtitle}</Text>
+                <Text style={styles.routineTitle}>Chu trình buổi tối</Text>
               </View>
             </View>
 
@@ -196,12 +217,12 @@ export const RoutineScreen: React.FC = () => {
                 onPress={() => setEditingType('night')}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Ionicons name="create-outline" size={18} color={colors.text.subtle} />
+                <Ionicons name="create-outline" size={17} color={colors.text.subtle} />
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Progress Bar */}
+          {/* Progress Bar + Step/Duration Meta Row */}
           <View style={styles.progressTrack}>
             <View
               style={[
@@ -212,6 +233,9 @@ export const RoutineScreen: React.FC = () => {
               ]}
             />
           </View>
+          <Text style={styles.routineMetaLine}>
+            {night.totalSteps} bước · {nightMins} phút
+          </Text>
 
           {/* Checklist */}
           <View style={styles.stepList}>
@@ -261,15 +285,7 @@ export const RoutineScreen: React.FC = () => {
             title="Bắt đầu chu trình tối"
             variant="secondary"
             size="md"
-            onPress={() => {
-              const nextIncomplete = night.steps.find(s => !s.completed);
-              if (nextIncomplete) {
-                toggleRoutineStep(night.id, nextIncomplete.id);
-                showToast(`Đã hoàn thành bước: ${nextIncomplete.name}`);
-              } else {
-                showToast('Tuyệt vời! Bạn đã hoàn thành toàn bộ chu trình buổi tối!');
-              }
-            }}
+            onPress={() => setActiveSessionPeriod('night')}
             style={styles.cardButton}
           />
         </Card>
@@ -287,8 +303,8 @@ export const RoutineScreen: React.FC = () => {
                 <Ionicons name="sparkles-outline" size={20} color={colors.primaryDark} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.routineTitle} numberOfLines={1}>{weekly.title}</Text>
-                <Text style={styles.routineSubtitle} numberOfLines={1}>{weekly.subtitle}</Text>
+                <Text style={styles.routineTitle}>Việc hằng tuần</Text>
+                <Text style={styles.routineSubtitle}>Điều trị chuyên sâu</Text>
               </View>
             </View>
             <TouchableOpacity
@@ -350,25 +366,66 @@ export const RoutineScreen: React.FC = () => {
               </TouchableOpacity>
             ))}
           </View>
+
+          <TouchableOpacity
+            style={styles.weeklyDetailBtn}
+            onPress={() => setShowWeeklyDetail(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.weeklyDetailBtnText}>Xem chi tiết</Text>
+          </TouchableOpacity>
         </LinearGradient>
 
-        {/* Action Buttons */}
-        <View style={styles.bottomActions}>
+        {/* Action Buttons (Synced with Figma 35:602) */}
+        <View style={[styles.bottomActions, { gap: 10 }]}>
           <TouchableOpacity
-            style={styles.primaryActionBtn}
+            style={styles.secondaryOutlineBtn}
+            onPress={() => setShowImportRoutine(true)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.secondaryOutlineText}>Nhập chu trình của tôi</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.mintOutlineBtn}
             onPress={() => setShowBuilder(true)}
             activeOpacity={0.85}
           >
-            <Ionicons
-              name="sparkles"
-              size={18}
-              color="#FFFFFF"
-              style={{ marginRight: 6 }}
-            />
-            <Text style={styles.primaryActionText}>Tạo chu trình mới với AI</Text>
+            <Text style={styles.mintOutlineText}>Tạo chu trình mới</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* Routine Compliance Calendar Modal (Figma 45:8) */}
+      <RoutineComplianceCalendarModal
+        visible={showComplianceCalendar}
+        onClose={() => setShowComplianceCalendar(false)}
+      />
+
+      {/* Import Routine & AI Conflict Analysis Flow (Figma 45:300, 45:396, 45:558, 389:433) */}
+      <ImportRoutineFlowModal
+        visible={showImportRoutine}
+        onClose={() => setShowImportRoutine(false)}
+        onApplied={showToast}
+      />
+
+      {/* Weekly Routine 7-Day Calendar Modal (Figma 35:1014) */}
+      <WeeklyRoutineModal
+        visible={showWeeklyDetail}
+        onClose={() => setShowWeeklyDetail(false)}
+        onSelectStep={setSelectedStep}
+      />
+
+      {/* Morning / Night Routine Session Modal (Figma 35:869 & 35:1174) */}
+      {activeSessionPeriod && (
+        <RoutineSessionModal
+          visible={!!activeSessionPeriod}
+          period={activeSessionPeriod}
+          onClose={() => setActiveSessionPeriod(null)}
+          onEditRoutine={period => setEditingType(period)}
+          onSelectStep={step => setSelectedStep(step)}
+        />
+      )}
 
       {/* Routine Builder Flow Modal */}
       <RoutineBuilderModal
@@ -380,6 +437,7 @@ export const RoutineScreen: React.FC = () => {
       <RoutineStepDetailModal
         visible={!!selectedStep}
         step={selectedStep}
+        onSelectStep={setSelectedStep}
         onClose={() => setSelectedStep(null)}
       />
 
@@ -396,25 +454,90 @@ export const RoutineScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  header: {
-    height: 56,
+  headerBlock: {
+    paddingHorizontal: spacing.screenPadding,
+    paddingTop: 8,
+    paddingBottom: 12,
+    backgroundColor: colors.background.white,
+  },
+  headerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.screenPadding,
-    backgroundColor: colors.background.white,
+    marginBottom: 10,
+  },
+  headerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: typography.size.xl,
+    fontSize: 24,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
-    color: colors.text.secondary,
+    color: colors.text.primary,
+    lineHeight: 30,
   },
   headerSubtitle: {
-    fontSize: typography.size.xs,
+    fontSize: 13,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.subtle,
     marginTop: 2,
+  },
+  routineMetaLine: {
+    fontSize: 11.5,
+    fontFamily: typography.fontFamily.medium,
+    color: colors.text.subtle,
+    textAlign: 'right',
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  secondaryOutlineBtn: {
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryOutlineText: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.text.primary,
+  },
+  mintOutlineBtn: {
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mintOutlineText: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.primary,
+  },
+  weeklyDetailBtn: {
+    marginTop: 12,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weeklyDetailBtnText: {
+    fontSize: 14,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.text.primary,
   },
   calendarIconBtn: {
     flexDirection: 'row',

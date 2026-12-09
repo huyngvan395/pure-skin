@@ -33,7 +33,9 @@ export const LoginScreen: React.FC = () => {
   const [name, setName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [rememberMe, setRememberMe] = useState<boolean>(true);
+  const [acceptedTerms, setAcceptedTerms] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'error' | 'info';
@@ -80,6 +82,22 @@ export const LoginScreen: React.FC = () => {
       setBannerMessage({
         type: 'error',
         text: 'Mật khẩu phải có độ dài tối thiểu 6 ký tự.',
+      });
+      return;
+    }
+
+    if (isRegister && password !== confirmPassword) {
+      setBannerMessage({
+        type: 'error',
+        text: 'Xác nhận mật khẩu chưa khớp. Vui lòng kiểm tra lại.',
+      });
+      return;
+    }
+
+    if (isRegister && !acceptedTerms) {
+      setBannerMessage({
+        type: 'error',
+        text: 'Vui lòng đồng ý với Điều khoản dịch vụ và Chính sách quyền riêng tư.',
       });
       return;
     }
@@ -167,12 +185,12 @@ export const LoginScreen: React.FC = () => {
           onPress={() => setCurrentScreen('welcome')}
           style={styles.backButton}
         >
-          <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
+          <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>
-          {isRegister ? 'Tạo tài khoản mới' : 'Đăng nhập PureSkin'}
+          {isRegister ? 'Tạo tài khoản' : 'Chào mừng đến với PureSkin'}
         </Text>
-        <View style={{ width: 32 }} />
+        <View style={{ width: 36 }} />
       </View>
 
       <ScrollView
@@ -240,35 +258,60 @@ export const LoginScreen: React.FC = () => {
           />
 
           <Input
-            label="Mật khẩu (tối thiểu 6 ký tự)"
-            placeholder="Nhập mật khẩu của bạn"
+            label={isRegister ? 'Tạo mật khẩu' : 'Mật khẩu'}
+            placeholder={isRegister ? 'Tạo mật khẩu (tối thiểu 6 ký tự)' : 'Nhập mật khẩu'}
             isPassword
             iconName="lock-closed-outline"
             value={password}
             onChangeText={setPassword}
           />
 
-          <View style={styles.optionsRow}>
+          {isRegister && (
+            <Input
+              label="Xác nhận mật khẩu"
+              placeholder="Nhập lại mật khẩu"
+              isPassword
+              iconName="shield-checkmark-outline"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+            />
+          )}
+
+          {isRegister ? (
             <TouchableOpacity
-              style={styles.rememberMe}
-              onPress={() => setRememberMe(!rememberMe)}
+              style={styles.termsRow}
+              onPress={() => setAcceptedTerms(!acceptedTerms)}
               activeOpacity={0.8}
             >
-              <View style={[styles.checkbox, rememberMe && styles.checkboxActive]}>
-                {rememberMe && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+              <View style={[styles.checkbox, acceptedTerms && styles.checkboxActive]}>
+                {acceptedTerms && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
               </View>
-              <Text style={styles.rememberText}>Ghi nhớ tài khoản</Text>
+              <Text style={styles.termsText}>
+                Tôi đồng ý với <Text style={styles.switchModeHighlight}>Điều khoản dịch vụ</Text> và{' '}
+                <Text style={styles.switchModeHighlight}>Chính sách quyền riêng tư</Text>
+              </Text>
             </TouchableOpacity>
+          ) : (
+            <View style={styles.optionsRow}>
+              <TouchableOpacity
+                style={styles.rememberMe}
+                onPress={() => setRememberMe(!rememberMe)}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.checkbox, rememberMe && styles.checkboxActive]}>
+                  {rememberMe && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                </View>
+                <Text style={styles.rememberText}>Ghi nhớ tôi</Text>
+              </TouchableOpacity>
 
-            {!isRegister && (
               <TouchableOpacity onPress={() => setCurrentScreen('forgot_password')}>
                 <Text style={styles.forgotText}>Quên mật khẩu?</Text>
               </TouchableOpacity>
-            )}
-          </View>
+            </View>
+          )}
 
           <Button
-            title={isRegister ? 'Đăng ký tài khoản' : 'Đăng nhập ngay'}
+            title={isRegister ? 'Đăng ký' : 'Đăng nhập'}
             size="lg"
             loading={loading}
             onPress={handleSubmit}
@@ -319,7 +362,7 @@ export const LoginScreen: React.FC = () => {
             <Text style={styles.switchModeText}>
               {isRegister ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}
               <Text style={styles.switchModeHighlight}>
-                {isRegister ? 'Đăng nhập ngay' : 'Đăng ký tài khoản mới'}
+                {isRegister ? 'Đăng nhập' : 'Đăng ký'}
               </Text>
             </Text>
           </TouchableOpacity>
@@ -337,7 +380,7 @@ export const LoginScreen: React.FC = () => {
           }
         >
           <Ionicons name="help-circle-outline" size={18} color={colors.text.muted} />
-          <Text style={styles.supportText}>Cần hỗ trợ đăng nhập?</Text>
+          <Text style={styles.supportText}>Cần hỗ trợ?</Text>
         </TouchableOpacity>
       </View>
     </ScreenContainer>
@@ -355,7 +398,25 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border.light,
   },
   backButton: {
-    padding: spacing.xs,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  termsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 4,
+    marginBottom: spacing.sm,
+  },
+  termsText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: colors.text.subtle,
+    lineHeight: 18,
   },
   headerTitle: {
     fontSize: typography.size.lg,

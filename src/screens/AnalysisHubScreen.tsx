@@ -18,8 +18,10 @@ import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
 import { useApp } from '../store/AppContext';
 import { PreScanPopupModal } from './PreScanPopupModal';
-import { HeatmapModal } from './HeatmapModal';
 import { IngredientLibraryModal } from './IngredientLibraryModal';
+import { resolveImageSource } from '../utils/imageSource';
+
+const DEFAULT_FACE_IMAGE = require('../assets/images/result_face.png');
 
 export const AnalysisHubScreen: React.FC = () => {
   const {
@@ -28,22 +30,26 @@ export const AnalysisHubScreen: React.FC = () => {
     hasCompletedRealScan,
     scanHistory,
     setCurrentScreen,
+    openHeatmap,
     setActiveTab,
   } = useApp();
 
   const [showPreScan, setShowPreScan] = useState<boolean>(false);
-  const [showHeatmap, setShowHeatmap] = useState<boolean>(false);
   const [showInciScanner, setShowInciScanner] = useState<boolean>(false);
+
+  const hour = new Date().getHours();
+  const timeGreeting =
+    hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
 
   return (
     <ScreenContainer edges={['top']} backgroundColor={colors.background.white}>
-      {/* App Bar */}
+      {/* App Bar (Synced with Figma Digital Design — PureSkin Leaf Brand) */}
       <View style={styles.appBar}>
         <View style={styles.brandRow}>
           <View style={styles.logoBadge}>
-            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+            <Ionicons name="leaf" size={16} color={colors.text.white} />
           </View>
-          <Text style={styles.brandText}>PureSkin AI</Text>
+          <Text style={styles.brandText}>PureSkin</Text>
         </View>
 
         <TouchableOpacity
@@ -64,29 +70,32 @@ export const AnalysisHubScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Welcome Section */}
+        {/* Welcome Section (Synced with Figma Analysis Hub 37:115) */}
         <View style={styles.welcomeSection}>
-          <Text style={styles.greetingTitle}>
-            Xin chào, {user.name}!
+          <Text style={styles.greetingTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+            {timeGreeting}, {user.name}!
           </Text>
           <Text style={styles.greetingSubtitle}>
             {hasCompletedRealScan
-              ? `Nền da chẩn đoán: ${latestScan.detectedSkinType || user.skinType}`
-              : 'Hãy thực hiện quét khuôn mặt thật để AI chẩn đoán & lập phác đồ điều trị riêng cho bạn'}
+              ? `Nền da: ${latestScan.detectedSkinType || user.skinType} · Sẵn sàng theo dõi da hôm nay`
+              : 'Sẵn sàng phân tích da hằng ngày chưa?'}
           </Text>
         </View>
 
-        {/* Latest Scan Section */}
+        {/* Latest Scan Section (Zero truncation on 360px-390px) */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>
-            {hasCompletedRealScan ? 'Kết quả quét khuôn mặt gần nhất' : 'Chẩn đoán khuôn mặt AI'}
+          <Text style={styles.sectionTitle} numberOfLines={1}>
+            Lần quét gần nhất
           </Text>
           {hasCompletedRealScan && (
             <TouchableOpacity
+              style={{ flexShrink: 0, marginLeft: 8 }}
               onPress={() => setCurrentScreen('scan_result')}
               activeOpacity={0.7}
             >
-              <Text style={styles.viewDetailText}>Xem phác đồ & 7 chỉ số →</Text>
+              <Text style={styles.viewDetailText} numberOfLines={1}>
+                Xem chi tiết
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -96,7 +105,7 @@ export const AnalysisHubScreen: React.FC = () => {
             <View style={styles.scanSummaryRow}>
               <View style={styles.faceImageWrapper}>
                 <Image
-                  source={latestScan.imageUri}
+                  source={resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)}
                   style={styles.faceThumbnail}
                   resizeMode="cover"
                 />
@@ -150,7 +159,7 @@ export const AnalysisHubScreen: React.FC = () => {
             {/* Heatmap preview trigger */}
             <TouchableOpacity
               style={styles.heatmapBanner}
-              onPress={() => setShowHeatmap(true)}
+              onPress={() => openHeatmap('main')}
               activeOpacity={0.7}
             >
               <View style={styles.heatmapIconCircle}>
@@ -165,11 +174,11 @@ export const AnalysisHubScreen: React.FC = () => {
               <Ionicons name="chevron-forward" size={16} color={colors.primary} />
             </TouchableOpacity>
 
-            {/* AI Diagnosis Insight Box */}
+            {/* AI Diagnosis Insight Box (Synced with Figma 37:115) */}
             <View style={styles.tipBox}>
               <View style={styles.tipHeader}>
                 <Ionicons name="sparkles" size={16} color={colors.primaryDark} />
-                <Text style={styles.tipTitle}>Nhận định & Liệu trình từ khuôn mặt</Text>
+                <Text style={styles.tipTitle}>Nhận định AI</Text>
               </View>
               <Text style={styles.tipContent}>{latestScan.aiInsight}</Text>
             </View>
@@ -227,7 +236,12 @@ export const AnalysisHubScreen: React.FC = () => {
                 color={colors.text.primary}
                 style={{ marginRight: 8 }}
               />
-              <Text style={styles.subActionText}>
+              <Text
+                style={styles.subActionText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
                 Lịch sử ({scanHistory.length})
               </Text>
             </TouchableOpacity>
@@ -243,7 +257,14 @@ export const AnalysisHubScreen: React.FC = () => {
                 color={colors.text.primary}
                 style={{ marginRight: 8 }}
               />
-              <Text style={styles.subActionText}>So sánh tiến trình</Text>
+              <Text
+                style={styles.subActionText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
+                So sánh tiến trình
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -312,9 +333,6 @@ export const AnalysisHubScreen: React.FC = () => {
           setCurrentScreen('camera_scan');
         }}
       />
-
-      {/* Heatmap Modal */}
-      <HeatmapModal visible={showHeatmap} onClose={() => setShowHeatmap(false)} />
 
       {/* AI Product Ingredient Scanner Modal */}
       <IngredientLibraryModal

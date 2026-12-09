@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
+  TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
@@ -18,9 +19,47 @@ export const ForgotPasswordModal: React.FC = () => {
   const { setCurrentScreen } = useApp();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [email, setEmail] = useState<string>('quangchung@email.com');
-  const [otp, setOtp] = useState<string>('8888');
+  const [otpDigits, setOtpDigits] = useState<string[]>(['4', '8', '1', '9', '2', '6']);
+  const [resendSeconds, setResendSeconds] = useState<number>(45);
   const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const otpRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([]);
+
+  useEffect(() => {
+    if (step !== 2 || resendSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setResendSeconds(prev => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [step, resendSeconds]);
+
+  const handleOtpChange = (index: number, value: string) => {
+    const clean = value.replace(/[^0-9]/g, '');
+    const next = [...otpDigits];
+    if (clean.length > 1) {
+      // Handle paste of 6 digits
+      const chars = clean.slice(0, 6).split('');
+      for (let i = 0; i < 6; i++) {
+        next[i] = chars[i] || '';
+      }
+      setOtpDigits(next);
+      otpRefs.current[Math.min(chars.length, 5)]?.focus();
+      return;
+    }
+    next[index] = clean;
+    setOtpDigits(next);
+    if (clean && index < 5) {
+      otpRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyPress = (index: number, key: string) => {
+    if (key === 'Backspace' && !otpDigits[index] && index > 0) {
+      otpRefs.current[index - 1]?.focus();
+    }
+  };
 
   const handleSendCode = () => {
     setErrorMsg(null);
@@ -28,13 +67,15 @@ export const ForgotPasswordModal: React.FC = () => {
       setErrorMsg('Vui lòng nhập địa chỉ email đã đăng ký.');
       return;
     }
+    setResendSeconds(45);
     setStep(2);
   };
 
   const handleVerifyOtp = () => {
     setErrorMsg(null);
-    if (otp.trim().length < 4) {
-      setErrorMsg('Vui lòng nhập mã xác nhận 4 chữ số.');
+    const code = otpDigits.join('');
+    if (code.length < 6) {
+      setErrorMsg('Vui lòng nhập đầy đủ mã xác nhận gồm 6 chữ số.');
       return;
     }
     setStep(3);
@@ -42,12 +83,18 @@ export const ForgotPasswordModal: React.FC = () => {
 
   const handleSavePassword = () => {
     setErrorMsg(null);
-    if (newPassword.length < 6) {
-      setErrorMsg('Mật khẩu mới phải có ít nhất 6 ký tự.');
+    if (newPassword.length < 8) {
+      setErrorMsg('Mật khẩu mới phải có độ dài ít nhất 8 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg('Xác nhận mật khẩu không trùng khớp.');
       return;
     }
     setStep(4);
   };
+
+  const formatTimer = (sec: number) => `0:${sec < 10 ? `0${sec}` : sec}`;
 
   return (
     <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
@@ -60,7 +107,7 @@ export const ForgotPasswordModal: React.FC = () => {
               : setCurrentScreen('login')
           }
         >
-          <Ionicons name="arrow-back" size={24} color={colors.text.primary} />
+          <Ionicons name="chevron-back" size={20} color={colors.text.primary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>
           {step === 1 && 'Quên mật khẩu'}
@@ -68,7 +115,7 @@ export const ForgotPasswordModal: React.FC = () => {
           {step === 3 && 'Tạo mật khẩu mới'}
           {step === 4 && 'Hoàn tất'}
         </Text>
-        <View style={{ width: 32 }} />
+        <View style={{ width: 36 }} />
       </View>
 
       <View style={styles.content}>
@@ -82,9 +129,10 @@ export const ForgotPasswordModal: React.FC = () => {
         {step === 1 && (
           <View style={styles.stepSection}>
             <Text style={styles.instructionText}>
-              Nhập email đã đăng ký của bạn. Chúng tôi sẽ gửi mã OTP xác nhận để đặt lại mật khẩu.
+              Nhập email đã đăng ký, chúng tôi sẽ gửi mã xác nhận để đặt lại mật khẩu.
             </Text>
             <Input
+              label="Email"
               placeholder="Nhập email của bạn"
               keyboardType="email-address"
               autoCapitalize="none"
@@ -104,21 +152,50 @@ export const ForgotPasswordModal: React.FC = () => {
         {step === 2 && (
           <View style={styles.stepSection}>
             <Text style={styles.instructionText}>
-              Mã xác nhận 4 chữ số đã được gửi tới email {email}. Vui lòng kiểm tra hộp thư.
+              Mã gồm 6 số đã được gửi tới email{' '}
+              <Text style={styles.emailHighlight}>{email}</Text>
             </Text>
-            <Input
-              placeholder="Nhập mã 4 chữ số (VD: 8888)"
-              keyboardType="number-pad"
-              maxLength={4}
-              iconName="key-outline"
-              value={otp}
-              onChangeText={setOtp}
-            />
+
+            {/* 6 Separate OTP Boxes (Synced with Figma 615:2502) */}
+            <View style={styles.otpRow}>
+              {otpDigits.map((digit, idx) => (
+                <TextInput
+                  key={`otp-${idx}`}
+                  ref={el => {
+                    otpRefs.current[idx] = el;
+                  }}
+                  style={[styles.otpBox, digit ? styles.otpBoxFilled : null]}
+                  value={digit}
+                  onChangeText={val => handleOtpChange(idx, val)}
+                  onKeyPress={({ nativeEvent }) => handleOtpKeyPress(idx, nativeEvent.key)}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  textAlign="center"
+                  selectTextOnFocus
+                />
+              ))}
+            </View>
+
+            <View style={styles.resendRow}>
+              {resendSeconds > 0 ? (
+                <Text style={styles.resendTimerText}>
+                  Gửi lại mã sau {formatTimer(resendSeconds)}
+                </Text>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => setResendSeconds(45)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.resendActiveText}>Gửi lại mã ngay</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
             <Button
-              title="Xác nhận mã"
+              title="Xác nhận"
               size="lg"
               onPress={handleVerifyOtp}
-              style={{ marginTop: spacing.md }}
+              style={{ marginTop: spacing.sm }}
             />
           </View>
         )}
@@ -126,14 +203,23 @@ export const ForgotPasswordModal: React.FC = () => {
         {step === 3 && (
           <View style={styles.stepSection}>
             <Text style={styles.instructionText}>
-              Nhập mật khẩu mới của bạn. Mật khẩu phải có độ dài tối thiểu 6 ký tự.
+              Tạo mật khẩu mới có ít nhất 8 ký tự để bảo vệ tài khoản của bạn.
             </Text>
             <Input
-              placeholder="Nhập mật khẩu mới"
+              label="Mật khẩu mới"
+              placeholder="Ít nhất 8 ký tự"
               isPassword
               iconName="lock-closed-outline"
               value={newPassword}
               onChangeText={setNewPassword}
+            />
+            <Input
+              label="Xác nhận mật khẩu"
+              placeholder="Nhập lại mật khẩu"
+              isPassword
+              iconName="shield-checkmark-outline"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
             />
             <Button
               title="Lưu mật khẩu mới"
@@ -177,7 +263,12 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border.light,
   },
   backButton: {
-    padding: spacing.xs,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.background.subtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: typography.size.lg,
@@ -196,33 +287,76 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
-    padding: spacing.md,
     borderRadius: borderRadius.md,
+    padding: spacing.md,
     marginBottom: spacing.md,
   },
   errorText: {
     flex: 1,
-    fontSize: typography.size.xs,
+    fontSize: typography.size.sm,
     color: '#DC2626',
   },
   stepSection: {
-    width: '100%',
+    gap: spacing.md,
   },
   instructionText: {
-    fontSize: typography.size.base,
+    fontSize: typography.size.md,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.muted,
     lineHeight: 22,
-    marginBottom: spacing.xl,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+  },
+  emailHighlight: {
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.text.primary,
+  },
+  otpRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginVertical: spacing.sm,
+  },
+  otpBox: {
+    flex: 1,
+    height: 54,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+    fontSize: 20,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+  },
+  otpBoxFilled: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFFCF8',
+  },
+  resendRow: {
+    alignItems: 'center',
+    marginVertical: 4,
+  },
+  resendTimerText: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.medium,
+    color: colors.text.subtle,
+  },
+  resendActiveText: {
+    fontSize: 13.5,
+    fontFamily: typography.fontFamily.semibold,
+    fontWeight: typography.weight.semibold,
+    color: colors.teal,
   },
   successBox: {
     alignItems: 'center',
     paddingTop: spacing.xl,
   },
   successIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     backgroundColor: colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -231,7 +365,8 @@ const styles = StyleSheet.create({
   successTitle: {
     fontSize: typography.size.xl,
     fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
     color: colors.text.secondary,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.xs,
   },
 });

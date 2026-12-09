@@ -12,6 +12,8 @@ import {
   Ingredient,
   ProductItem,
   JournalRecord,
+  RoutineComplianceLog,
+  ChatSessionSummary,
 } from '../types';
 import {
   INITIAL_ROUTINES,
@@ -28,6 +30,9 @@ import {
 } from '../services/supabase';
 import { databaseService } from '../services/databaseService';
 import { chatWithSkincareAI } from '../services/aiService';
+import { resolveImageSource } from '../utils/imageSource';
+
+const DEFAULT_SCAN_IMAGE = require('../assets/images/result_face.png');
 
 const DEFAULT_NEW_USER: UserProfile = {
   name: 'Người dùng PureSkin',
@@ -43,6 +48,8 @@ const DEFAULT_NEW_USER: UserProfile = {
 interface AppContextType {
   currentScreen: RootScreen;
   setCurrentScreen: (screen: RootScreen) => void;
+  heatmapReturnScreen: RootScreen;
+  openHeatmap: (returnTo?: RootScreen) => void;
   activeTab: MainTab;
   setActiveTab: (tab: MainTab) => void;
 
@@ -68,6 +75,8 @@ interface AppContextType {
 
   // Routine workflow
   routines: RoutinePlan[];
+  complianceLogs: RoutineComplianceLog[];
+  toggleComplianceSlot: (isoDate: string, slot: 'morning' | 'night') => void;
   toggleRoutineStep: (routineId: string, stepId: string) => void;
   selectedRoutineStep: RoutineStep | null;
   setSelectedRoutineStep: (step: RoutineStep | null) => void;
@@ -92,20 +101,28 @@ interface AppContextType {
   bookmarkedArticleIds: string[];
   toggleBookmark: (articleId: string) => void;
 
-  // Ingredients & Shelf
+  // Ingredients, Live Admin Catalog & Shelf
   ingredients: Ingredient[];
   selectedIngredient: Ingredient | null;
   setSelectedIngredient: (ingredient: Ingredient | null) => void;
+  catalogProducts: ProductItem[];
   shelfProducts: ProductItem[];
   addProductToShelf: (product: Omit<ProductItem, 'id'>) => void;
   removeProductFromShelf: (productId: string) => void;
+  updateProductNote: (productId: string, note: string) => void;
 
   // Journal
   journalEntries: JournalRecord[];
   addJournalEntry: (entry: Omit<JournalRecord, 'id'>) => void;
+  updateJournalEntryTags: (entryId: string, tags: string[]) => void;
 
-  // AI Chat & Voice
+  // AI Chat & Voice (Multi-session)
   chatMessages: ChatMessage[];
+  chatSessions: ChatSessionSummary[];
+  activeChatSessionId: string;
+  startNewChatSession: () => void;
+  selectChatSession: (sessionId: string) => void;
+  deleteChatSession: (sessionId: string) => void;
   isAiTyping: boolean;
   sendChatMessage: (text: string) => Promise<void>;
   clearChatHistory: () => void;
@@ -117,7 +134,12 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [currentScreen, setCurrentScreen] = useState<RootScreen>('welcome');
+  const [heatmapReturnScreen, setHeatmapReturnScreen] = useState<RootScreen>('main');
   const [activeTab, setActiveTab] = useState<MainTab>('analysis');
+  const openHeatmap = (returnTo: RootScreen = 'main') => {
+    setHeatmapReturnScreen(returnTo);
+    setCurrentScreen('heatmap');
+  };
   const [activeModal, setActiveModal] = useState<AppModalType | null>(null);
 
   const [user, setUser] = useState<UserProfile>(DEFAULT_NEW_USER);
@@ -129,12 +151,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
   const [bookmarkedArticleIds, setBookmarkedArticleIds] = useState<string[]>([]);
 
-  const [ingredients] = useState<Ingredient[]>(INGREDIENTS_DATABASE);
+  const [ingredients, setIngredients] = useState<Ingredient[]>(INGREDIENTS_DATABASE);
   const [selectedIngredient, setSelectedIngredient] = useState<Ingredient | null>(null);
+  const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(SHELF_PRODUCTS);
   const [shelfProducts, setShelfProducts] = useState<ProductItem[]>(SHELF_PRODUCTS);
 
   const [journalEntries, setJournalEntries] = useState<JournalRecord[]>([]);
+  const [complianceLogs, setComplianceLogs] = useState<RoutineComplianceLog[]>([]);
 
+  const [chatSessions, setChatSessions] = useState<ChatSessionSummary[]>([]);
+  const [activeChatSessionId, setActiveChatSessionId] = useState<string>('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isAiTyping, setIsAiTyping] = useState<boolean>(false);
   const [isVoiceActive, setIsVoiceActive] = useState<boolean>(false);
@@ -146,8 +172,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const hasCompletedRealScan = scanHistory.length > 0;
   const latestScan = scanHistory[0] || LATEST_SCAN;
 
-  const createWelcomeChatForUser = (profile: UserProfile, scan?: ScanResult): ChatMessage => ({
+  const generateClientUuid = (): string => {
+    const s4 = () =>
+      Math.floor((1 + Math.random()) * 0x10000)
+        .toString(16)
+        .substring(1);
+    return `${s4()}${s4()}-${s4()}-4${s4().slice(1)}-a${s4().slice(1)}-${s4()}${s4()}${s4()}`;
+  };
+
+  const getTodayIsoDate = (): string => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const createWelcomeChatForUser = (
+    profile: UserProfile,
+    scan?: ScanResult,
+    sessionId?: string
+  ): ChatMessage => ({
     id: `msg_init_${Date.now()}`,
+    sessionId,
     text: scan
       ? `Xin chào ${profile.name}! Mình đã đồng bộ kết quả quét khuôn mặt gần nhất của bạn (${scan.overallScore}/100 điểm · ${scan.detectedSkinType || profile.skinType}). Bạn muốn mình tư vấn sản phẩm thực tế hay phác đồ điều trị nào?`
       : `Xin chào ${profile.name}! Mình là Trợ lý Bác sĩ Da liễu AI của PureSkin. Hãy thực hiện quét khuôn mặt thật ở tab Phân tích hoặc hỏi mình về các sản phẩm thực tế phù hợp nhé!`,
@@ -181,17 +228,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         fallbackEmail.split('@')[0] ||
         'Người dùng PureSkin',
       email: remote?.profile?.email || local.user?.email || fallbackEmail,
+      avatar: resolveImageSource(
+        remote?.profile?.avatar ?? local.user?.avatar,
+        DEFAULT_NEW_USER.avatar
+      ),
     };
 
     setUser(mergedProfile);
     await databaseService.saveUserProfile(mergedProfile);
 
-    const mergedScans =
+    const rawMergedScans =
       remote?.scans && remote.scans.length > 0
         ? remote.scans
         : local.scans && local.scans.length > 0
         ? local.scans
         : [];
+    const mergedScans = rawMergedScans.map(s => ({
+      ...s,
+      imageUri: resolveImageSource(s.imageUri, DEFAULT_SCAN_IMAGE),
+    }));
     setScanHistory(mergedScans);
 
     const mergedRoutines =
@@ -226,8 +281,50 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         : [createWelcomeChatForUser(mergedProfile, mergedScans[0])];
     setChatMessages(mergedChat);
 
+    const remoteComp = (remote as any)?.complianceLogs as RoutineComplianceLog[] | undefined;
+    const mergedCompliance =
+      remoteComp && remoteComp.length > 0
+        ? remoteComp
+        : local.complianceLogs && local.complianceLogs.length > 0
+        ? local.complianceLogs
+        : [];
+    setComplianceLogs(mergedCompliance);
+
+    const remoteSessions = (remote as any)?.chatSessions as ChatSessionSummary[] | undefined;
+    const mergedSessions =
+      remoteSessions && remoteSessions.length > 0
+        ? remoteSessions
+        : local.chatSessions && local.chatSessions.length > 0
+        ? local.chatSessions
+        : [
+            {
+              id: generateClientUuid(),
+              title:
+                mergedChat.find(m => m.sender === 'user')?.text.slice(0, 44) ||
+                'Tư vấn làn da cùng PureSkin',
+              updatedAt: new Date().toISOString(),
+              messageCount: mergedChat.length,
+              messages: mergedChat,
+            },
+          ];
+    setChatSessions(mergedSessions);
+    setActiveChatSessionId(mergedSessions[0].id);
+    if (mergedSessions[0].messages && mergedSessions[0].messages.length > 0) {
+      setChatMessages(mergedSessions[0].messages);
+    }
+
     if (local.bookmarks) {
       setBookmarkedArticleIds(local.bookmarks);
+    }
+  };
+
+  const syncLiveCatalogFromSupabase = async () => {
+    const live = await databaseService.fetchActiveCatalogFromSupabase();
+    if (live.products && live.products.length > 0) {
+      setCatalogProducts(live.products);
+    }
+    if (live.ingredients && live.ingredients.length > 0) {
+      setIngredients(live.ingredients);
     }
   };
 
@@ -235,6 +332,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await loadStoredCredentials();
     setIsSupabaseReady(isSupabaseConfigured());
     setIsGeminiReady(isGeminiConfigured());
+    syncLiveCatalogFromSupabase();
   };
 
   useEffect(() => {
@@ -472,8 +570,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateUser = (updates: Partial<UserProfile>) => {
     setUser(prev => {
-      const next = { ...prev, ...updates };
+      const sanitizedUpdates: Partial<UserProfile> = { ...updates };
+      if ('avatar' in updates) {
+        sanitizedUpdates.avatar = resolveImageSource(
+          updates.avatar,
+          DEFAULT_NEW_USER.avatar
+        );
+      }
+      const next = { ...prev, ...sanitizedUpdates };
       databaseService.saveUserProfile(next);
+      return next;
+    });
+  };
+
+  const syncTodayComplianceFromRoutines = (nextRoutines: RoutinePlan[]) => {
+    const today = getTodayIsoDate();
+    const morning = nextRoutines.find(r => r.type === 'morning');
+    const night = nextRoutines.find(r => r.type === 'night');
+    const morningDone = Boolean(morning && morning.totalSteps > 0 && morning.completedSteps >= morning.totalSteps);
+    const nightDone = Boolean(night && night.totalSteps > 0 && night.completedSteps >= night.totalSteps);
+    const completedSteps = (morning?.completedSteps || 0) + (night?.completedSteps || 0);
+    const totalSteps = (morning?.totalSteps || 0) + (night?.totalSteps || 0);
+
+    setComplianceLogs(prev => {
+      const existing = prev.find(l => l.date === today);
+      const updatedLog: RoutineComplianceLog = {
+        id: existing?.id || `comp_${today}`,
+        date: today,
+        morningDone,
+        nightDone,
+        completedSteps,
+        totalSteps,
+        note: existing?.note,
+      };
+      const next = [updatedLog, ...prev.filter(l => l.date !== today)];
+      databaseService.saveComplianceLogs(next, updatedLog);
+      return next;
+    });
+  };
+
+  const toggleComplianceSlot = (isoDate: string, slot: 'morning' | 'night') => {
+    setComplianceLogs(prev => {
+      const existing = prev.find(l => l.date === isoDate);
+      const morningDone = slot === 'morning' ? !(existing?.morningDone ?? false) : (existing?.morningDone ?? false);
+      const nightDone = slot === 'night' ? !(existing?.nightDone ?? false) : (existing?.nightDone ?? false);
+      const updatedLog: RoutineComplianceLog = {
+        id: existing?.id || `comp_${isoDate}`,
+        date: isoDate,
+        morningDone,
+        nightDone,
+        completedSteps: (morningDone ? 4 : 0) + (nightDone ? 4 : 0),
+        totalSteps: 8,
+        note: existing?.note,
+      };
+      const next = [updatedLog, ...prev.filter(l => l.date !== isoDate)];
+      databaseService.saveComplianceLogs(next, updatedLog);
       return next;
     });
   };
@@ -494,6 +645,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         };
       });
       databaseService.saveRoutines(next);
+      syncTodayComplianceFromRoutines(next);
       return next;
     });
   };
@@ -567,32 +719,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const saveNewScan = (scan: ScanResult) => {
+    const normalizedImageSource = resolveImageSource(scan.imageUri, DEFAULT_SCAN_IMAGE);
+    const normalizedScan: ScanResult = {
+      ...scan,
+      imageUri: normalizedImageSource,
+    };
+
     setScanHistory(prev => {
-      const filtered = prev.filter(s => s.id !== scan.id);
-      const next = [scan, ...filtered];
-      databaseService.saveScanHistory(next, scan);
+      const filtered = prev.filter(s => s.id !== normalizedScan.id);
+      const next = [normalizedScan, ...filtered];
+      databaseService.saveScanHistory(next, normalizedScan);
       return next;
     });
 
     // Automatically update user's profile avatar with the newly scanned face image and diagnosed skin attributes
     const userUpdates: Partial<UserProfile> = {};
-    if (scan.imageUri) {
-      userUpdates.avatar = { uri: scan.imageUri };
+    const safeAvatar = resolveImageSource(normalizedScan.imageUri);
+    if (safeAvatar) {
+      userUpdates.avatar = safeAvatar;
     }
-    if (scan.detectedSkinType) {
-      userUpdates.skinType = scan.detectedSkinType;
+    if (normalizedScan.detectedSkinType) {
+      userUpdates.skinType = normalizedScan.detectedSkinType;
     }
-    if (scan.detectedConcerns && scan.detectedConcerns.length > 0) {
-      userUpdates.concerns = scan.detectedConcerns;
+    if (normalizedScan.detectedConcerns && normalizedScan.detectedConcerns.length > 0) {
+      userUpdates.concerns = normalizedScan.detectedConcerns;
     }
     if (Object.keys(userUpdates).length > 0) {
       updateUser(userUpdates);
     }
 
     // Automatically apply the personalized skincare routines diagnosed from this face scan!
-    if (scan.recommendedRoutines && scan.recommendedRoutines.length > 0) {
-      setRoutines(scan.recommendedRoutines);
-      databaseService.saveRoutines(scan.recommendedRoutines);
+    if (normalizedScan.recommendedRoutines && normalizedScan.recommendedRoutines.length > 0) {
+      setRoutines(normalizedScan.recommendedRoutines);
+      databaseService.saveRoutines(normalizedScan.recommendedRoutines);
     }
   };
 
@@ -626,9 +785,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
+  const updateProductNote = (productId: string, note: string) => {
+    setShelfProducts(prev => {
+      let target: ProductItem | undefined;
+      const next = prev.map(p => {
+        if (p.id !== productId) return p;
+        target = { ...p, note: note.trim() || undefined };
+        return target;
+      });
+      if (target) {
+        databaseService.updateShelfProductNote(next, target, note.trim());
+      }
+      return next;
+    });
+  };
+
   const addJournalEntry = (entry: Omit<JournalRecord, 'id'>) => {
     const newEntry: JournalRecord = {
       ...entry,
+      isoDate: entry.isoDate || getTodayIsoDate(),
+      tags: entry.tags || [],
       id: `j_${Date.now()}`,
     };
     setJournalEntries(prev => {
@@ -638,9 +814,97 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
+  const updateJournalEntryTags = (entryId: string, tags: string[]) => {
+    setJournalEntries(prev => {
+      const next = prev.map(e => (e.id === entryId ? { ...e, tags } : e));
+      databaseService.saveJournals(next);
+      return next;
+    });
+  };
+
+  const updateSessionRecord = (
+    sessionId: string,
+    messages: ChatMessage[],
+    titleOverride?: string
+  ) => {
+    setChatSessions(prev => {
+      const existing = prev.find(s => s.id === sessionId);
+      const firstUserText = messages.find(m => m.sender === 'user')?.text;
+      const resolvedTitle =
+        titleOverride ||
+        (firstUserText ? firstUserText.slice(0, 48) : existing?.title || 'Cuộc trò chuyện mới');
+      const updatedSession: ChatSessionSummary = {
+        id: sessionId,
+        title: resolvedTitle,
+        updatedAt: new Date().toISOString(),
+        messageCount: messages.length,
+        messages,
+      };
+      const next = [updatedSession, ...prev.filter(s => s.id !== sessionId)];
+      databaseService.saveChatSessions(next, updatedSession);
+      return next;
+    });
+  };
+
+  const startNewChatSession = () => {
+    const newId = generateClientUuid();
+    const welcome = createWelcomeChatForUser(user, scanHistory[0], newId);
+    const initMessages = [welcome];
+    setActiveChatSessionId(newId);
+    setChatMessages(initMessages);
+    updateSessionRecord(newId, initMessages, 'Cuộc trò chuyện mới');
+  };
+
+  const selectChatSession = (sessionId: string) => {
+    const found = chatSessions.find(s => s.id === sessionId);
+    if (!found) return;
+    setActiveChatSessionId(found.id);
+    const msgs =
+      found.messages && found.messages.length > 0
+        ? found.messages
+        : [createWelcomeChatForUser(user, scanHistory[0], found.id)];
+    setChatMessages(msgs);
+  };
+
+  const deleteChatSession = (sessionId: string) => {
+    databaseService.deleteChatSessionRemote(sessionId);
+    setChatSessions(prev => {
+      const remaining = prev.filter(s => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const freshId = generateClientUuid();
+        const welcome = createWelcomeChatForUser(user, scanHistory[0], freshId);
+        const freshSession: ChatSessionSummary = {
+          id: freshId,
+          title: 'Cuộc trò chuyện mới',
+          updatedAt: new Date().toISOString(),
+          messageCount: 1,
+          messages: [welcome],
+        };
+        setActiveChatSessionId(freshId);
+        setChatMessages([welcome]);
+        databaseService.saveChatSessions([freshSession], freshSession);
+        return [freshSession];
+      }
+      if (activeChatSessionId === sessionId) {
+        setActiveChatSessionId(remaining[0].id);
+        setChatMessages(
+          remaining[0].messages.length > 0
+            ? remaining[0].messages
+            : [createWelcomeChatForUser(user, scanHistory[0], remaining[0].id)]
+        );
+      }
+      databaseService.saveChatSessions(remaining);
+      return remaining;
+    });
+  };
+
   const sendChatMessage = async (text: string) => {
+    const currentSessionId = activeChatSessionId || generateClientUuid();
+    if (!activeChatSessionId) setActiveChatSessionId(currentSessionId);
+
     const userMsg: ChatMessage = {
       id: `user_${Date.now()}`,
+      sessionId: currentSessionId,
       text,
       sender: 'user',
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
@@ -649,6 +913,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const updatedWithUser = [...chatMessages, userMsg];
     setChatMessages(updatedWithUser);
     databaseService.saveChatMessages(updatedWithUser, userMsg);
+    updateSessionRecord(currentSessionId, updatedWithUser);
 
     setIsAiTyping(true);
     try {
@@ -664,6 +929,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       const botReply: ChatMessage = {
         id: `ai_${Date.now()}`,
+        sessionId: currentSessionId,
         text: aiPayload.text,
         sender: 'ai',
         timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
@@ -675,6 +941,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setChatMessages(prev => {
         const next = [...prev, botReply];
         databaseService.saveChatMessages(next, botReply);
+        updateSessionRecord(currentSessionId, next);
         return next;
       });
     } finally {
@@ -683,9 +950,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const clearChatHistory = () => {
-    const resetMsg = createWelcomeChatForUser(user, scanHistory[0]);
-    setChatMessages([resetMsg]);
-    databaseService.saveChatMessages([resetMsg]);
+    startNewChatSession();
   };
 
   return (
@@ -693,6 +958,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       value={{
         currentScreen,
         setCurrentScreen,
+        heatmapReturnScreen,
+        openHeatmap,
         activeTab,
         setActiveTab,
         activeModal,
@@ -707,6 +974,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         signUpWithSupabase,
         signOutUser,
         routines,
+        complianceLogs,
+        toggleComplianceSlot,
         toggleRoutineStep,
         selectedRoutineStep,
         setSelectedRoutineStep,
@@ -726,12 +995,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ingredients,
         selectedIngredient,
         setSelectedIngredient,
+        catalogProducts,
         shelfProducts,
         addProductToShelf,
         removeProductFromShelf,
+        updateProductNote,
         journalEntries,
         addJournalEntry,
+        updateJournalEntryTags,
         chatMessages,
+        chatSessions,
+        activeChatSessionId,
+        startNewChatSession,
+        selectChatSession,
+        deleteChatSession,
         isAiTyping,
         sendChatMessage,
         clearChatHistory,
