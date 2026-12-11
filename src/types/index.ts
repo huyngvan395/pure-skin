@@ -20,7 +20,7 @@ export interface RoutineStep {
   productImage?: string;
   description?: string;
   recommendedProduct?: string;
-  activeIngredients?: Array<{ name: string; percentage: string; note: string }>;
+  activeIngredients?: { name: string; percentage: string; note: string }[];
   instructions?: string[];
   tips?: string[];
 }
@@ -230,6 +230,34 @@ export interface UserProfile {
   gender?: string;
   birthYear?: string;
   sensitivity?: 'Thấp' | 'Trung bình' | 'Cao';
+  lifestyle?: string[];
+}
+
+export type RemoteQuizGroupKey =
+  | 'skin_type'
+  | 'main_concern'
+  | 'sensitivity'
+  | 'lifestyle'
+  | 'goals';
+
+export interface RemoteQuizOption {
+  id: string;
+  groupKey: RemoteQuizGroupKey;
+  code: string;
+  title: string;
+  description: string;
+  sortOrder: number;
+}
+
+export interface RemoteSystemSettings {
+  aiModel: string;
+  fallbackMode: string;
+  dailyScanLimit: number;
+  apiTimeoutSec: number;
+  autoGenerateRoutine: boolean;
+  sensitiveFilterEnabled: boolean;
+  autoErrorLogging: boolean;
+  minImageConfidence: number;
 }
 
 export type RootScreen = 

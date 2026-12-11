@@ -84,7 +84,7 @@ export const JournalCalendarModal: React.FC<JournalCalendarModalProps> = ({
   const cells = useMemo(() => {
     const firstDow = new Date(viewYear, viewMonth, 1).getDay();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    const arr: Array<{ day: number | null; iso?: string }> = [];
+    const arr: { day: number | null; iso?: string }[] = [];
     for (let i = 0; i < firstDow; i++) arr.push({ day: null });
     for (let d = 1; d <= daysInMonth; d++) arr.push({ day: d, iso: toIso(viewYear, viewMonth, d) });
     while (arr.length % 7 !== 0) arr.push({ day: null });

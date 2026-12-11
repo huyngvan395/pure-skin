@@ -12,7 +12,7 @@ import {
   ShelfAiAnalysisResult,
 } from '../types';
 import { SHELF_PRODUCTS } from '../constants/mockData';
-import { getGeminiApiKey, isGeminiConfigured } from './supabase';
+import { getOpenAiApiKey, getOpenAiModel, isOpenAiConfigured } from './supabase';
 import { databaseService } from './databaseService';
 
 export interface FaceAnalysisInput {
@@ -59,10 +59,78 @@ export class FaceAnalysisError extends Error {
   }
 }
 
-export const GEMINI_VISION_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VISION_MODEL}:generateContent`;
+export const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini';
+export const AI_VISION_MODEL = getOpenAiModel();
+export const GEMINI_VISION_MODEL = AI_VISION_MODEL; // Backward-compatible alias
+const OPENAI_CHAT_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
 
 const MIN_IMAGE_BYTES = 10 * 1024; // 10 KB minimum to reject empty / corrupted payloads
+
+const delayMs = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+const extractOpenAiMessage = (responseData: any): { content: string | null; refusal: string | null } => {
+  const message = responseData?.choices?.[0]?.message;
+  if (!message) return { content: null, refusal: null };
+  const refusal =
+    typeof message.refusal === 'string' && message.refusal.trim().length > 0
+      ? message.refusal.trim()
+      : null;
+  if (typeof message.content === 'string' && message.content.trim().length > 0) {
+    return { content: message.content, refusal };
+  }
+  if (Array.isArray(message.content)) {
+    const textPart = message.content.find(
+      (p: any) => p?.type === 'text' && typeof p?.text === 'string' && p.text.trim().length > 0
+    );
+    return { content: textPart?.text || null, refusal };
+  }
+  return { content: null, refusal };
+};
+
+interface OpenAiFetchResult {
+  response: Response;
+  rawErrorBody: string;
+}
+
+const fetchOpenAiWithRetry = async (
+  apiKey: string,
+  payload: Record<string, any>,
+  maxRetries = 2
+): Promise<OpenAiFetchResult> => {
+  let lastResponse: Response | null = null;
+  let lastErrorBody = '';
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const res = await fetch(OPENAI_CHAT_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      return { response: res, rawErrorBody: '' };
+    }
+
+    lastResponse = res;
+    lastErrorBody = await res.text().catch(() => 'Unable to read response body');
+
+    const isQuotaExceeded =
+      res.status === 429 && lastErrorBody.toLowerCase().includes('insufficient_quota');
+    const isTransient =
+      !isQuotaExceeded && (res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504);
+
+    if (!isTransient || attempt === maxRetries) {
+      return { response: res, rawErrorBody: lastErrorBody };
+    }
+
+    await delayMs(1200 * (attempt + 1));
+  }
+
+  return { response: lastResponse as Response, rawErrorBody: lastErrorBody };
+};
 
 export const sanitizeBase64Image = (raw?: string): { cleanBase64: string; approxBytes: number } => {
   if (!raw || typeof raw !== 'string') {
@@ -76,19 +144,6 @@ export const sanitizeBase64Image = (raw?: string): { cleanBase64: string; approx
   return { cleanBase64, approxBytes };
 };
 
-const extractGeminiTextPart = (responseData: any): string | null => {
-  const parts = responseData?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts) || parts.length === 0) return null;
-  const nonThoughtPart = parts.find(
-    (p: any) => typeof p?.text === 'string' && p.text.trim().length > 0 && !p.thought
-  );
-  if (nonThoughtPart?.text) return nonThoughtPart.text;
-  const anyTextPart = parts.find(
-    (p: any) => typeof p?.text === 'string' && p.text.trim().length > 0
-  );
-  return anyTextPart?.text || null;
-};
-
 const clampScore = (val: unknown): number | null => {
   const num = Number(val);
   if (!Number.isFinite(num)) return null;
@@ -96,102 +151,112 @@ const clampScore = (val: unknown): number | null => {
 };
 
 const FACE_ANALYSIS_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
+  additionalProperties: false,
   properties: {
     is_valid_face: {
-      type: 'BOOLEAN',
+      type: 'boolean',
       description:
         'True ONLY when a human face is clearly visible with sufficient sharpness and lighting to inspect skin texture, pores, tone, and blemishes. False for non-face photos, occluded faces, extreme blur, or pitch-dark images.',
     },
     face_rejection_reason: {
-      type: 'STRING',
+      type: 'string',
       description:
         'Empty string when is_valid_face is true. When false, a concise explanation in proper accented Vietnamese (tiếng Việt có dấu đầy đủ) of why the photo cannot be analyzed and how to retake it.',
     },
     region_observations: {
-      type: 'OBJECT',
+      type: 'object',
+      additionalProperties: false,
       description: 'Concrete visual findings in proper accented Vietnamese observed directly on each facial zone in the photo.',
       properties: {
-        forehead: { type: 'STRING' },
-        nose: { type: 'STRING' },
-        cheeks: { type: 'STRING' },
-        chin: { type: 'STRING' },
+        forehead: { type: 'string' },
+        nose: { type: 'string' },
+        cheeks: { type: 'string' },
+        chin: { type: 'string' },
       },
       required: ['forehead', 'nose', 'cheeks', 'chin'],
     },
     detected_skin_type: {
-      type: 'STRING',
-      description: 'Observed skin type in proper accented Vietnamese based on visible shine, dryness, and texture.',
+      type: 'string',
+      description: 'Observed cosmetic skin type in proper accented Vietnamese based on visible shine, dryness, and texture.',
     },
     detected_concerns: {
-      type: 'ARRAY',
-      items: { type: 'STRING' },
-      description: 'Top 2 to 4 visually observed skin concerns in proper accented Vietnamese.',
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Top 2 to 4 visually observed cosmetic skin concerns in proper accented Vietnamese.',
     },
     metrics: {
-      type: 'OBJECT',
+      type: 'object',
+      additionalProperties: false,
       properties: {
         hydration: {
-          type: 'OBJECT',
-          description: 'Skin hydration health (0-100): HIGHER = better hydrated, supple skin; LOWER = dry/flaky.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Skin hydration appearance (0-100): HIGHER = better hydrated, supple skin; LOWER = dry/flaky.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         uvDamage: {
-          type: 'OBJECT',
+          type: 'object',
+          additionalProperties: false,
           description:
-            'INVERSE SCALE — visible UV damage percentage (0-100): LOWER = healthier skin with minimal sunspots/photoaging (clear skin MUST have a LOW score); HIGHER = severe sunspots, melasma, or sun damage.',
+            'INVERSE SCALE — visible sun-exposure/photoaging index (0-100): LOWER = clearer skin with minimal sunspots; HIGHER = more sunspots or uneven sun tone.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         elasticity: {
-          type: 'OBJECT',
-          description: 'Skin firmness & elasticity (0-100): HIGHER = firmer, tighter skin; LOWER = sagging/fatigue.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Skin firmness & bounce appearance (0-100): HIGHER = firmer, plumper look; LOWER = fatigue/laxity.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         pores: {
-          type: 'OBJECT',
-          description: 'Pore refinement & sebum balance (0-100): HIGHER = fine/clean pores; LOWER = enlarged pores, blackheads, excess oil.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Pore refinement & shine balance (0-100): HIGHER = fine/clean pores; LOWER = enlarged pores or excess surface shine.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         wrinkles: {
-          type: 'OBJECT',
-          description: 'Wrinkle smoothness (0-100): HIGHER = smooth/minimal lines; LOWER = prominent forehead/eye/nasolabial wrinkles.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Surface smoothness & fine lines (0-100): HIGHER = smooth/minimal lines; LOWER = prominent forehead/eye/smile lines.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         redness: {
-          type: 'OBJECT',
-          description: 'Skin calmness / absence of redness & inflammation (0-100): HIGHER = calm/no redness; LOWER = visible redness, inflamed acne, irritation.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Skin calmness / low visible redness (0-100): HIGHER = calm/even; LOWER = visible redness or blemishes.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
         pigmentation: {
-          type: 'OBJECT',
-          description: 'Skin tone uniformity (0-100): HIGHER = even tone; LOWER = dark spots, PIH acne marks, melasma, unevenness.',
+          type: 'object',
+          additionalProperties: false,
+          description: 'Skin tone uniformity (0-100): HIGHER = even tone; LOWER = dark spots, post-blemish marks, unevenness.',
           properties: {
-            score: { type: 'INTEGER' },
-            text: { type: 'STRING' },
+            score: { type: 'integer' },
+            text: { type: 'string' },
           },
           required: ['score', 'text'],
         },
@@ -207,21 +272,22 @@ const FACE_ANALYSIS_RESPONSE_SCHEMA = {
       ],
     },
     overall_score: {
-      type: 'INTEGER',
-      description: 'Overall skin health score from 0 to 100 consistent with the 7 component metrics.',
+      type: 'integer',
+      description: 'Overall cosmetic skin wellness score from 0 to 100 consistent with the 7 component metrics.',
     },
     status_text: {
-      type: 'STRING',
-      description: 'Short Vietnamese summary label for overall skin condition.',
+      type: 'string',
+      description:
+        'Very short 3 to 5 word Vietnamese summary label (max 26 characters), e.g. "Tình trạng khá tốt", "Cần cải thiện", "Tình trạng rất tốt".',
     },
     confidence_score: {
-      type: 'INTEGER',
+      type: 'integer',
       description: 'Visual inspection confidence from 0 to 100 based on photo sharpness and lighting.',
     },
     ai_insight: {
-      type: 'STRING',
+      type: 'string',
       description:
-        '3 to 4 concise Vietnamese sentences synthesizing the exact visual observations across forehead, nose, cheeks, and chin plus targeted skincare active recommendations.',
+        '3 to 4 concise Vietnamese sentences synthesizing the exact visual observations across forehead, nose, cheeks, and chin plus cosmetic skincare routine suggestions.',
     },
   },
   required: [
@@ -238,24 +304,24 @@ const FACE_ANALYSIS_RESPONSE_SCHEMA = {
   ],
 };
 
-export const FACE_ANALYSIS_SYSTEM_INSTRUCTION = `Bạn là bác sĩ da liễu thẩm mỹ chuyên phân tích hình ảnh khuôn mặt bằng thị giác máy tính cho ứng dụng PureSkin.
+export const FACE_ANALYSIS_SYSTEM_INSTRUCTION = `Bạn là chuyên gia phân tích thẩm mỹ bề mặt da và tư vấn chăm sóc da mỹ phẩm (cosmetic skincare routine advisor — đây là đánh giá chăm sóc da thẩm mỹ hằng ngày, KHÔNG phải chẩn đoán y khoa hay kê đơn thuốc) cho ứng dụng PureSkin. Người dùng tự nguyện chụp ảnh chính mình để nhận gợi ý chăm sóc da mỹ phẩm không kê đơn (sữa rửa mặt, toner, serum dưỡng ẩm, kem chống nắng). Không bao giờ nhận dạng danh tính cá nhân.
 
-QUY TẮC CHẤM ĐIỂM BẮT BUỘC (KHÔNG ĐOÁN BỪA, KHÔNG NEO ĐIỂM):
+QUY TẮC CHẤM ĐIỂM THẨM MỸ BẮT BUỘC (KHÔNG ĐOÁN BỪA, KHÔNG NEO ĐIỂM):
 1. Xác thực ảnh đầu vào (is_valid_face):
-   - Chỉ đặt is_valid_face = true khi ảnh chứa khuôn mặt người thật rõ nét, đủ sáng để quan sát được kết cấu bề mặt da, lỗ chân lông, sắc tố hoặc khuyết điểm.
+   - Chỉ đặt is_valid_face = true khi ảnh chứa khuôn mặt người thật rõ nét, đủ sáng để quan sát được kết cấu bề mặt da, lỗ chân lông, sắc tố hoặc khuyết điểm thẩm mỹ.
    - Đặt is_valid_face = false nếu ảnh không phải khuôn mặt người (đồ vật, phong cảnh, văn bản, ảnh vẽ/hoạt hình), khuôn mặt bị che khuất phần lớn (khẩu trang, tay, kính râm lớn), quá tối, chói lóa mất chi tiết, hoặc quá mờ nhòe không đọc được bề mặt da. Ghi lý do cụ thể bằng tiếng Việt vào face_rejection_reason.
 2. Quan sát từng vùng trước khi cho điểm (region_observations):
-   - Mô tả cụ thể, trung thực những gì THỰC SỰ thấy trong ảnh tại 4 vùng: trán (forehead), mũi (nose), hai má (cheeks), cằm (chin) — gồm mụn viêm/mụn đầu trắng/mụn đầu đen, độ to lỗ chân lông, vùng bóng dầu hay khô bong tróc, vệt đỏ/mao mạch, đốm nâu/thâm mụn/tàn nhang, rãnh nhăn biểu cảm.
+   - Mô tả cụ thể, trung thực những gì THỰC SỰ thấy trên bề mặt da tại 4 vùng: trán (forehead), mũi (nose), hai má (cheeks), cằm (chin) — gồm vùng bóng dầu hay khô nhẹ, độ rõ lỗ chân lông, nốt mụn bề mặt, vùng ửng đỏ, đốm sạm màu hoặc nếp nhăn biểu cảm.
 3. Thang điểm thành phần (0 đến 100 — sử dụng toàn dải thang đo dựa đúng bằng chứng ảnh, không tự làm tròn vào một mức cố định):
-   - hydration (Độ ẩm bề mặt): điểm càng CAO da càng ẩm mượt căng bóng tự nhiên; điểm THẤP nếu thấy khô ráp, sần, bong vảy hoặc thiếu sức sống.
-   - elasticity (Độ săn chắc & đàn hồi): điểm càng CAO da càng căng đầy, đường nét săn; điểm THẤP nếu có dấu hiệu chùng nhão, hốc hác hoặc mệt mỏi.
-   - pores (Độ mịn lỗ chân lông & kiểm soát dầu): điểm càng CAO lỗ chân lông càng nhỏ mịn, ít bã nhờn; điểm THẤP nếu lỗ chân lông giãn rõ ở cánh mũi/má, nhiều sợi bã nhờn, mụn đầu đen hoặc bóng dầu mạnh.
-   - wrinkles (Độ mịn rãnh nhăn): điểm càng CAO da càng ít nếp nhăn; điểm THẤP nếu thấy rõ rãnh trán, vết chân chim, rãnh mũi má hoặc nếp gấp sâu.
-   - redness (Độ dịu da & không viêm đỏ): điểm càng CAO da càng dịu, ít kích ứng; điểm THẤP nếu thấy mụn viêm sưng đỏ, thâm đỏ sau mụn (PIE), ửng đỏ hai má hoặc giãn mao mạch.
-   - pigmentation (Độ đều màu & sắc tố): điểm càng CAO sắc da càng đồng nhất, ít đốm thâm; điểm THẤP nếu có thâm mụn (PIH), nám, tàn nhang hoặc vùng da xỉn không đều màu.
-   - uvDamage (Mức độ tổn thương do tia UV — THANG ĐẢO NGƯỢC): điểm càng THẤP càng tốt (ít dấu hiệu tổn thương nắng); điểm càng CAO khi thấy nhiều đốm nắng, tàn nhang, sạm nám vùng gò má/sống mũi hoặc dấu hiệu lão hóa ánh sáng rõ.
+   - hydration (Độ ẩm bề mặt): điểm càng CAO da càng ẩm mượt căng bóng tự nhiên; điểm THẤP nếu thấy khô ráp, sần hoặc thiếu sức sống.
+   - elasticity (Độ săn chắc & đàn hồi): điểm càng CAO da càng căng đầy, đường nét săn; điểm THẤP nếu có dấu hiệu kém săn chắc hoặc mệt mỏi.
+   - pores (Độ mịn lỗ chân lông & kiểm soát dầu): điểm càng CAO lỗ chân lông càng nhỏ mịn, ít bóng dầu; điểm THẤP nếu lỗ chân lông giãn rõ ở cánh mũi/má hoặc bóng dầu nhiều.
+   - wrinkles (Độ mịn rãnh nhăn): điểm càng CAO da càng ít nếp nhăn; điểm THẤP nếu thấy rõ rãnh trán, vết chân chim hoặc rãnh cười sâu.
+   - redness (Độ dịu da & đều sắc): điểm càng CAO da càng dịu, ít ửng đỏ; điểm THẤP nếu thấy vùng ửng đỏ hoặc nốt mụn đỏ rõ.
+   - pigmentation (Độ đều màu & sắc tố): điểm càng CAO sắc da càng đồng nhất, ít đốm thâm; điểm THẤP nếu có vết thâm, đốm nâu hoặc vùng da xỉn không đều màu.
+   - uvDamage (Mức độ ảnh hưởng tia UV — THANG ĐẢO NGƯỢC): điểm càng THẤP càng tốt (ít dấu hiệu sạm nắng); điểm càng CAO khi thấy nhiều đốm nắng, tàn nhang hoặc vùng sạm rõ.
 4. Tính nhất quán:
-   - Mọi điểm số và nhãn text tiếng Việt phải phản ánh đúng mô tả trong region_observations. Nếu vùng má có mụn viêm rõ hoặc lỗ chân lông to rõ, điểm redness và pores phải giảm tương ứng rõ rệt.
+   - Mọi điểm số và nhãn text tiếng Việt phải phản ánh đúng mô tả trong region_observations.
    - Không bịa ra vấn đề không nhìn thấy trong ảnh, và không phóng đại điểm đẹp nếu ảnh có khuyết điểm rõ.`;
 
 /**
@@ -608,19 +674,20 @@ export const buildPrescribedRoutinesFromDiagnosis = (params: {
 };
 
 /**
- * 1. AI FACE SCAN & DERMATOLOGICAL ANALYSIS + AUTOMATIC ROUTINE PRESCRIPTION
- * 100% Real Vision Analysis powered by Gemini 3.5 Flash Lite (NO silent mock/biometric fallback).
+ * 1. AI FACE SCAN & COSMETIC SKIN ANALYSIS + AUTOMATIC ROUTINE PRESCRIPTION
+ * 100% Real Vision Analysis powered by OpenAI Vision API (NO silent mock/biometric fallback).
  */
 export const analyzeFaceWithAI = async (
   input: FaceAnalysisInput
 ): Promise<ScanResult> => {
   const startedAt = Date.now();
-  const apiKey = getGeminiApiKey();
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
 
-  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
     throw new FaceAnalysisError(
       'CONFIG_ERROR',
-      'Chưa cấu hình khóa API phân tích hình ảnh (EXPO_PUBLIC_GEMINI_API_KEY). Vui lòng kiểm tra file .env và thử lại.',
+      'Chưa cấu hình khóa API OpenAI (EXPO_PUBLIC_OPENAI_API_KEY). Vui lòng thêm khóa vào file .env và khởi động lại ứng dụng.',
       { retryable: false }
     );
   }
@@ -645,8 +712,8 @@ export const analyzeFaceWithAI = async (
         : input.mimeType
       : 'image/jpeg';
 
-  const userPrompt = `Hãy kiểm tra và phân tích hình ảnh khuôn mặt đính kèm theo đúng quy tắc hệ thống.
-Thông tin tham khảo từ hồ sơ người dùng (CHỈ dùng để tham khảo mục tiêu chăm sóc, KHÔNG dùng để suy đoán điểm thay cho quan sát thực tế trên ảnh):
+  const userPrompt = `Hãy kiểm tra và phân tích thẩm mỹ bề mặt da trên ảnh khuôn mặt đính kèm theo đúng quy tắc hệ thống.
+Thông tin tham khảo từ hồ sơ người dùng (CHỈ dùng để tham khảo mục tiêu chăm sóc mỹ phẩm, KHÔNG dùng để suy đoán điểm thay cho quan sát thực tế trên ảnh):
 - Loại da người dùng tự khai báo: ${input.userProfile.skinType || 'Chưa rõ'}
 - Mối quan tâm: ${(input.userProfile.concerns || []).join(', ') || 'Chưa rõ'}
 - Mục tiêu: ${input.userProfile.goals || 'Cải thiện sức khỏe làn da'}
@@ -656,7 +723,7 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
   const recordFailure = async (errorMessage: string, statusText?: string) => {
     const latencyMs = Date.now() - startedAt;
     await databaseService.logFailedAiScan({
-      aiModel: GEMINI_VISION_MODEL,
+      aiModel: activeModel,
       aiLatencyMs: latencyMs,
       errorMessage,
       statusText,
@@ -665,76 +732,81 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
   };
 
   let response: Response;
+  let rawErrorBody = '';
   try {
-    response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: FACE_ANALYSIS_SYSTEM_INSTRUCTION }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: userPrompt },
-              {
-                inlineData: {
-                  mimeType: normalizedMimeType,
-                  data: cleanBase64,
-                },
+    const fetchResult = await fetchOpenAiWithRetry(apiKey, {
+      model: activeModel,
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: FACE_ANALYSIS_SYSTEM_INSTRUCTION },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: userPrompt },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${normalizedMimeType};base64,${cleanBase64}`,
+                detail: 'high',
               },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-          responseSchema: FACE_ANALYSIS_RESPONSE_SCHEMA,
+            },
+          ],
         },
-      }),
+      ],
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'face_skin_analysis',
+          strict: true,
+          schema: FACE_ANALYSIS_RESPONSE_SCHEMA,
+        },
+      },
     });
+    response = fetchResult.response;
+    rawErrorBody = fetchResult.rawErrorBody;
   } catch (netErr: any) {
-    const errDetail = `Network error calling ${GEMINI_VISION_MODEL}: ${netErr?.message || String(netErr)}`;
+    const errDetail = `Network error calling ${activeModel}: ${netErr?.message || String(netErr)}`;
     console.error('[PureSkin AI Vision] Network failure:', netErr);
     const latencyMs = await recordFailure(errDetail, 'Lỗi kết nối mạng AI');
     throw new FaceAnalysisError(
       'NETWORK_ERROR',
-      'Không thể kết nối tới máy chủ phân tích da. Vui lòng kiểm tra kết nối mạng và bấm "Thử phân tích lại".',
+      'Không thể kết nối tới máy chủ OpenAI. Vui lòng kiểm tra kết nối mạng và bấm "Thử phân tích lại".',
       { retryable: true, latencyMs }
     );
   }
 
   if (!response.ok) {
-    let rawErrorBody = '';
-    try {
-      rawErrorBody = await response.text();
-    } catch {
-      rawErrorBody = 'Unable to read response body';
-    }
-    const errSummary = `HTTP ${response.status} from ${GEMINI_VISION_MODEL}: ${rawErrorBody.slice(0, 350)}`;
+    const errSummary = `HTTP ${response.status} from ${activeModel}: ${rawErrorBody.slice(0, 350)}`;
     console.error('[PureSkin AI Vision] API error response:', {
       status: response.status,
-      model: GEMINI_VISION_MODEL,
+      model: activeModel,
       body: rawErrorBody.slice(0, 800),
     });
     const latencyMs = await recordFailure(errSummary, `Lỗi API (${response.status})`);
 
-    let userFriendlyMsg = `Máy chủ phân tích AI gặp lỗi (HTTP ${response.status}). Vui lòng thử phân tích lại.`;
-    if (response.status === 429) {
+    const isQuotaExceeded =
+      response.status === 429 && rawErrorBody.toLowerCase().includes('insufficient_quota');
+
+    let userFriendlyMsg = `Máy chủ OpenAI gặp lỗi (HTTP ${response.status}). Vui lòng thử phân tích lại.`;
+    if (isQuotaExceeded) {
       userFriendlyMsg =
-        'Hệ thống phân tích đang quá tải giới hạn lượt gọi (HTTP 429). Vui lòng đợi vài giây rồi bấm "Thử phân tích lại".';
+        'Tài khoản OpenAI API đã hết hạn mức sử dụng (insufficient_quota). Vui lòng nạp thêm credit tại platform.openai.com rồi thử lại.';
+    } else if (response.status === 429) {
+      userFriendlyMsg =
+        'Hệ thống OpenAI đang giới hạn lượt gọi tạm thời (HTTP 429). Vui lòng đợi vài giây rồi bấm "Thử phân tích lại".';
     } else if (response.status === 401 || response.status === 403) {
       userFriendlyMsg =
-        'Khóa API Gemini không hợp lệ hoặc không có quyền truy cập mô hình (HTTP 401/403).';
+        'Khóa API OpenAI không hợp lệ hoặc không có quyền truy cập (HTTP 401/403). Vui lòng kiểm tra EXPO_PUBLIC_OPENAI_API_KEY trong file .env.';
+    } else if (response.status === 404) {
+      userFriendlyMsg = `Mô hình OpenAI "${activeModel}" không khả dụng trên tài khoản của bạn (HTTP 404). Hãy dùng gpt-4o-mini.`;
     } else if (response.status === 400) {
       userFriendlyMsg =
-        'Định dạng ảnh gửi lên không được máy chủ chấp nhận (HTTP 400). Vui lòng chụp lại ảnh khuôn mặt.';
+        'Định dạng ảnh gửi lên OpenAI chưa được chấp nhận (HTTP 400). Vui lòng chụp lại ảnh khuôn mặt.';
     }
 
     throw new FaceAnalysisError('API_ERROR', userFriendlyMsg, {
       httpStatus: response.status,
-      retryable: response.status !== 401 && response.status !== 403,
+      retryable: !isQuotaExceeded && response.status !== 401 && response.status !== 403 && response.status !== 404,
       latencyMs,
     });
   }
@@ -743,21 +815,32 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
   try {
     data = await response.json();
   } catch (jsonErr: any) {
-    const errDetail = `Invalid JSON envelope from ${GEMINI_VISION_MODEL}: ${jsonErr?.message || String(jsonErr)}`;
+    const errDetail = `Invalid JSON envelope from ${activeModel}: ${jsonErr?.message || String(jsonErr)}`;
     console.error('[PureSkin AI Vision] Envelope JSON parse error:', jsonErr);
     const latencyMs = await recordFailure(errDetail, 'Lỗi dữ liệu phản hồi AI');
     throw new FaceAnalysisError(
       'PARSE_ERROR',
-      'Phản hồi từ máy chủ phân tích bị gián đoạn. Vui lòng bấm "Thử phân tích lại".',
+      'Phản hồi từ máy chủ OpenAI bị gián đoạn. Vui lòng bấm "Thử phân tích lại".',
       { retryable: true, latencyMs }
     );
   }
 
-  const rawText = extractGeminiTextPart(data);
+  const { content: rawText, refusal } = extractOpenAiMessage(data);
+  if (refusal && !rawText) {
+    const errDetail = `OpenAI refusal from ${activeModel}: ${refusal.slice(0, 250)}`;
+    console.warn('[PureSkin AI Vision] Model refusal:', refusal);
+    const latencyMs = await recordFailure(errDetail, 'AI từ chối phân tích ảnh');
+    throw new FaceAnalysisError(
+      'API_ERROR',
+      'Hệ thống AI tạm thời từ chối xử lý bức ảnh này. Vui lòng chụp lại khuôn mặt rõ nét dưới ánh sáng tự nhiên và thử lại.',
+      { retryable: true, latencyMs }
+    );
+  }
+
   if (!rawText) {
-    const finishReason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'EMPTY_PARTS';
-    const errDetail = `Empty response text from ${GEMINI_VISION_MODEL} (reason: ${finishReason})`;
-    console.error('[PureSkin AI Vision] Empty candidate text:', { finishReason, data });
+    const finishReason = data?.choices?.[0]?.finish_reason || 'EMPTY_CONTENT';
+    const errDetail = `Empty response text from ${activeModel} (reason: ${finishReason})`;
+    console.error('[PureSkin AI Vision] Empty choice content:', { finishReason, data });
     const latencyMs = await recordFailure(errDetail, 'Phản hồi AI trống');
     throw new FaceAnalysisError(
       'PARSE_ERROR',
@@ -774,7 +857,7 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
     }
     parsed = JSON.parse(cleaned);
   } catch (parseErr: any) {
-    const errDetail = `Invalid JSON payload from ${GEMINI_VISION_MODEL}: ${parseErr?.message || String(parseErr)} | raw=${rawText.slice(0, 200)}`;
+    const errDetail = `Invalid JSON payload from ${activeModel}: ${parseErr?.message || String(parseErr)} | raw=${rawText.slice(0, 200)}`;
     console.error('[PureSkin AI Vision] Structured JSON parse error:', parseErr, rawText);
     const latencyMs = await recordFailure(errDetail, 'Lỗi định dạng JSON AI');
     throw new FaceAnalysisError(
@@ -797,7 +880,7 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
     });
   }
 
-  // Validate all 7 visual metrics strictly from Gemini output (zero hardcoded fallback numbers)
+  // Validate all 7 visual metrics strictly from OpenAI output (zero hardcoded fallback numbers)
   const rawMetrics = parsed.metrics || {};
   const metricKeys = [
     'hydration',
@@ -815,7 +898,7 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
     const score = clampScore(item?.score);
     const text = typeof item?.text === 'string' ? item.text.trim() : '';
     if (score === null || !text) {
-      const errDetail = `Missing or invalid metric "${key}" in ${GEMINI_VISION_MODEL} output`;
+      const errDetail = `Missing or invalid metric "${key}" in ${activeModel} output`;
       console.error('[PureSkin AI Vision] Incomplete metrics:', rawMetrics);
       const latencyMs = await recordFailure(errDetail, 'Thiếu chỉ số phân tích');
       throw new FaceAnalysisError(
@@ -903,7 +986,7 @@ Hãy quan sát trực tiếp vùng trán, mũi, hai má và cằm trong ảnh r�
     metrics: validatedMetrics,
     aiInsight,
     regionObservations,
-    aiModel: GEMINI_VISION_MODEL,
+    aiModel: activeModel,
     aiLatencyMs,
     aiConfidence,
     aiStatus: 'Thành công',
@@ -932,7 +1015,8 @@ export const chatWithSkincareAI = async (params: {
     shelfProducts,
     chatHistory,
   } = params;
-  const apiKey = getGeminiApiKey();
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
   const catalog = shelfProducts.length > 0 ? shelfProducts : SHELF_PRODUCTS;
   const lower = userMessage.toLowerCase();
 
@@ -1000,7 +1084,7 @@ export const chatWithSkincareAI = async (params: {
     return [];
   };
 
-  if (isGeminiConfigured() && apiKey && apiKey.length > 10) {
+  if (isOpenAiConfigured() && apiKey && apiKey.length > 10) {
     try {
       const morningSteps =
         routines
@@ -1040,14 +1124,14 @@ Trả về CHỈ định dạng JSON hợp lệ như sau:
   "options": ["Câu hỏi gợi ý tiếp theo 1", "Câu hỏi gợi ý tiếp theo 2"]
 }`;
 
-      // Filter chat history to ensure alternating user/model turns without duplicate user turns
+      // Filter chat history to ensure alternating user/assistant turns without duplicate user turns
       const previousHistory = chatHistory.slice(0, -1).slice(-4);
-      const formattedHistory: Array<{ role: 'user' | 'model'; parts: [{ text: string }] }> = [];
+      const formattedHistory: { role: 'user' | 'assistant'; content: string }[] = [];
       let lastRole: string | null = null;
       for (const msg of previousHistory) {
-        const role = msg.sender === 'user' ? 'user' : 'model';
+        const role: 'user' | 'assistant' = msg.sender === 'user' ? 'user' : 'assistant';
         if (role !== lastRole) {
-          formattedHistory.push({ role, parts: [{ text: msg.text }] });
+          formattedHistory.push({ role, content: msg.text });
           lastRole = role;
         }
       }
@@ -1055,25 +1139,24 @@ Trả về CHỈ định dạng JSON hợp lệ như sau:
         formattedHistory.pop();
       }
 
-      const response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemContext }] },
-          contents: [
+      const { response } = await fetchOpenAiWithRetry(
+        apiKey,
+        {
+          model: activeModel,
+          temperature: 0.45,
+          messages: [
+            { role: 'system', content: systemContext },
             ...formattedHistory,
-            { role: 'user', parts: [{ text: userMessage }] },
+            { role: 'user', content: userMessage },
           ],
-          generationConfig: {
-            temperature: 0.45,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+          response_format: { type: 'json_object' },
+        },
+        1
+      );
 
       if (response.ok) {
         const data = await response.json();
-        const rawText = extractGeminiTextPart(data);
+        const { content: rawText } = extractOpenAiMessage(data);
         if (rawText) {
           let parsed: any = null;
           try {
@@ -1104,7 +1187,7 @@ Trả về CHỈ định dạng JSON hợp lệ như sau:
         }
       }
     } catch (err) {
-      console.warn('Gemini Chat API fallback triggered:', err);
+      console.warn('OpenAI Chat API fallback triggered:', err);
     }
   }
 
@@ -1527,9 +1610,10 @@ export const analyzeProductIngredientsWithAI = async (params: {
     userProfile,
   } = params;
 
-  const apiKey = getGeminiApiKey();
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
 
-  if (isGeminiConfigured() && apiKey && apiKey.length > 10 && (base64Image || rawInciText.trim())) {
+  if (isOpenAiConfigured() && apiKey && apiKey.length > 10 && (base64Image || rawInciText.trim())) {
     try {
       const prompt = `Bạn là chuyên gia phân tích bảng thành phần mỹ phẩm (INCI) của PureSkin AI.
 Loại da người dùng: ${userProfile.skinType}, Vấn đề da: ${userProfile.concerns.join(', ')}.
@@ -1556,36 +1640,37 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
   ]
 }`;
 
-      const parts: any[] = [{ text: prompt }];
+      const contentParts: any[] = [{ type: 'text', text: prompt }];
       if (base64Image) {
         const { cleanBase64 } = sanitizeBase64Image(base64Image);
         if (cleanBase64) {
-          parts.push({
-            inlineData: {
-              mimeType: mimeType || 'image/jpeg',
-              data: cleanBase64,
+          const normalizedMime = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType || 'image/jpeg';
+          contentParts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${normalizedMime};base64,${cleanBase64}`,
+              detail: 'high',
             },
           });
         }
       }
 
-      const response = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            temperature: 0.3,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      const { response } = await fetchOpenAiWithRetry(
+        apiKey,
+        {
+          model: activeModel,
+          temperature: 0.3,
+          messages: [{ role: 'user', content: contentParts }],
+          response_format: { type: 'json_object' },
+        },
+        1
+      );
 
       if (response.ok) {
         const data = await response.json();
-        const rawText = extractGeminiTextPart(data);
+        const { content: rawText } = extractOpenAiMessage(data);
         if (rawText) {
-          const parsed = JSON.parse(rawText);
+          const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
           if (Array.isArray(parsed.parsedIngredients) && parsed.parsedIngredients.length > 0) {
             return {
               productName: parsed.productName || productName,
@@ -1603,7 +1688,7 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
         }
       }
     } catch (e) {
-      console.warn('Gemini INCI Scanner fallback to local INCI analyzer:', e);
+      console.warn('OpenAI INCI Scanner fallback to local INCI analyzer:', e);
     }
   }
 
@@ -1711,39 +1796,41 @@ Hãy trả về CHỈ định dạng JSON hợp lệ:
 
 /**
  * 4. AI ROUTINE IMPORT CONFLICT ANALYZER (Figma 45:558 & 389:433)
- * Powered 100% by gemini-3.5-flash-lite with strict JSON schema (no hardcoded fake results).
+ * Powered 100% by OpenAI Chat Completions with strict JSON schema (no hardcoded fake results).
  */
 const ROUTINE_IMPORT_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
+  additionalProperties: false,
   properties: {
     scoreOutOf10: {
-      type: 'NUMBER',
+      type: 'number',
       description: 'Compatibility & completeness score from 0.0 to 10.0.',
     },
     issueCount: {
-      type: 'INTEGER',
+      type: 'integer',
       description: 'Exact number of conflicts, overuse warnings, or missing essentials detected.',
     },
     summary: {
-      type: 'STRING',
+      type: 'string',
       description: 'Concise 2-3 sentence Vietnamese overview of conflicts, strengths, and missing steps.',
     },
     items: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
+        additionalProperties: false,
         properties: {
-          productName: { type: 'STRING' },
-          recommendedSlot: { type: 'STRING', enum: ['morning', 'night', 'both'] },
-          status: { type: 'STRING', enum: ['safe', 'caution', 'conflict'] },
-          feedback: { type: 'STRING' },
+          productName: { type: 'string' },
+          recommendedSlot: { type: 'string', enum: ['morning', 'night', 'both'] },
+          status: { type: 'string', enum: ['safe', 'caution', 'conflict'] },
+          feedback: { type: 'string' },
         },
         required: ['productName', 'recommendedSlot', 'status', 'feedback'],
       },
     },
     missingEssentials: {
-      type: 'ARRAY',
-      items: { type: 'STRING' },
+      type: 'array',
+      items: { type: 'string' },
       description: 'Missing essential skincare categories (e.g. Kem chống nắng SPF 50+, Sữa rửa mặt dịu nhẹ).',
     },
   },
@@ -1751,12 +1838,13 @@ const ROUTINE_IMPORT_SCHEMA = {
 };
 
 export const analyzeImportedRoutineWithAI = async (params: {
-  products: Array<{ name: string; brand?: string; category?: string; activeIngredients?: string[] }>;
+  products: { name: string; brand?: string; category?: string; activeIngredients?: string[] }[];
   userProfile: UserProfile;
 }): Promise<RoutineImportAnalysisResult> => {
-  const apiKey = getGeminiApiKey();
-  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
-    throw new Error('Chưa cấu hình EXPO_PUBLIC_GEMINI_API_KEY để phân tích chu trình bằng AI.');
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error('Chưa cấu hình EXPO_PUBLIC_OPENAI_API_KEY để phân tích chu trình bằng AI.');
   }
   if (!params.products || params.products.length === 0) {
     throw new Error('Vui lòng chọn ít nhất 1 sản phẩm trước khi phân tích.');
@@ -1781,27 +1869,33 @@ ${productListText}
 
 Hãy trả về JSON tiếng Việt có dấu chuẩn theo đúng schema.`;
 
-  const res = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-        responseSchema: ROUTINE_IMPORT_SCHEMA,
+  const { response: res, rawErrorBody } = await fetchOpenAiWithRetry(apiKey, {
+    model: activeModel,
+    temperature: 0.2,
+    messages: [{ role: 'user', content: prompt }],
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'routine_import_analysis',
+        strict: true,
+        schema: ROUTINE_IMPORT_SCHEMA,
       },
-    }),
+    },
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    console.error('[PureSkin AI Routine Import] HTTP error:', res.status, body.slice(0, 400));
+    console.error('[PureSkin AI Routine Import] HTTP error:', res.status, rawErrorBody.slice(0, 400));
+    if (res.status === 429 && rawErrorBody.toLowerCase().includes('insufficient_quota')) {
+      throw new Error('Tài khoản OpenAI API đã hết credit. Vui lòng nạp thêm hạn mức tại platform.openai.com.');
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Khóa EXPO_PUBLIC_OPENAI_API_KEY không hợp lệ. Vui lòng kiểm tra lại file .env.');
+    }
     throw new Error(`Không thể phân tích chu trình (HTTP ${res.status}). Vui lòng thử lại.`);
   }
 
   const data = await res.json();
-  const rawText = extractGeminiTextPart(data);
+  const { content: rawText } = extractOpenAiMessage(data);
   if (!rawText) {
     throw new Error('Phản hồi từ AI trống. Vui lòng thử phân tích lại.');
   }
@@ -1830,30 +1924,32 @@ Hãy trả về JSON tiếng Việt có dấu chuẩn theo đúng schema.`;
 
 /**
  * 5. AI ANALYZE ENTIRE PRODUCT SHELF (Figma 37:3699)
- * Powered 100% by gemini-3.5-flash-lite with strict JSON schema.
+ * Powered 100% by OpenAI Chat Completions with strict JSON schema.
  */
 const SHELF_ANALYSIS_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
+  additionalProperties: false,
   properties: {
-    compatibilityScore: { type: 'INTEGER' },
-    conflictCount: { type: 'INTEGER' },
-    summary: { type: 'STRING' },
+    compatibilityScore: { type: 'integer' },
+    conflictCount: { type: 'integer' },
+    summary: { type: 'string' },
     items: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
+        additionalProperties: false,
         properties: {
-          productName: { type: 'STRING' },
-          brand: { type: 'STRING' },
-          status: { type: 'STRING', enum: ['safe', 'caution', 'conflict'] },
-          verdict: { type: 'STRING' },
+          productName: { type: 'string' },
+          brand: { type: 'string' },
+          status: { type: 'string', enum: ['safe', 'caution', 'conflict'] },
+          verdict: { type: 'string' },
         },
         required: ['productName', 'brand', 'status', 'verdict'],
       },
     },
-    duplicates: { type: 'ARRAY', items: { type: 'STRING' } },
-    safeOrderMorning: { type: 'ARRAY', items: { type: 'STRING' } },
-    safeOrderNight: { type: 'ARRAY', items: { type: 'STRING' } },
+    duplicates: { type: 'array', items: { type: 'string' } },
+    safeOrderMorning: { type: 'array', items: { type: 'string' } },
+    safeOrderNight: { type: 'array', items: { type: 'string' } },
   },
   required: [
     'compatibilityScore',
@@ -1870,9 +1966,10 @@ export const analyzeShelfWithAI = async (params: {
   products: ProductItem[];
   userProfile: UserProfile;
 }): Promise<ShelfAiAnalysisResult> => {
-  const apiKey = getGeminiApiKey();
-  if (!isGeminiConfigured() || !apiKey || apiKey.length <= 10) {
-    throw new Error('Chưa cấu hình EXPO_PUBLIC_GEMINI_API_KEY để phân tích kệ mỹ phẩm bằng AI.');
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error('Chưa cấu hình EXPO_PUBLIC_OPENAI_API_KEY để phân tích kệ mỹ phẩm bằng AI.');
   }
   if (!params.products || params.products.length === 0) {
     throw new Error('Kệ mỹ phẩm đang trống. Hãy thêm ít nhất 1 sản phẩm trước khi phân tích.');
@@ -1896,27 +1993,33 @@ Hồ sơ da: ${params.userProfile.skinType} · Vấn đề: ${(params.userProfil
 Kệ mỹ phẩm hiện có:
 ${shelfList}`;
 
-  const res = await fetch(`${GEMINI_ENDPOINT}?key=${apiKey}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-        responseSchema: SHELF_ANALYSIS_SCHEMA,
+  const { response: res, rawErrorBody } = await fetchOpenAiWithRetry(apiKey, {
+    model: activeModel,
+    temperature: 0.2,
+    messages: [{ role: 'user', content: prompt }],
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'shelf_analysis',
+        strict: true,
+        schema: SHELF_ANALYSIS_SCHEMA,
       },
-    }),
+    },
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    console.error('[PureSkin AI Shelf] HTTP error:', res.status, body.slice(0, 400));
+    console.error('[PureSkin AI Shelf] HTTP error:', res.status, rawErrorBody.slice(0, 400));
+    if (res.status === 429 && rawErrorBody.toLowerCase().includes('insufficient_quota')) {
+      throw new Error('Tài khoản OpenAI API đã hết credit. Vui lòng nạp thêm hạn mức tại platform.openai.com.');
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Khóa EXPO_PUBLIC_OPENAI_API_KEY không hợp lệ. Vui lòng kiểm tra lại file .env.');
+    }
     throw new Error(`Không thể phân tích kệ mỹ phẩm (HTTP ${res.status}). Vui lòng thử lại.`);
   }
 
   const data = await res.json();
-  const rawText = extractGeminiTextPart(data);
+  const { content: rawText } = extractOpenAiMessage(data);
   if (!rawText) {
     throw new Error('AI không trả về dữ liệu phân tích kệ. Vui lòng thử lại.');
   }

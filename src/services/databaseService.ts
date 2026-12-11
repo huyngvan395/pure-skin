@@ -9,9 +9,12 @@ import {
   ChatMessage,
   ChatSessionSummary,
   RoutineComplianceLog,
+  RemoteQuizGroupKey,
+  RemoteQuizOption,
+  RemoteSystemSettings,
 } from '../types';
-import { getSupabase, isSupabaseConfigured } from './supabase';
-import { extractImageUriString, resolveImageSource } from '../utils/imageSource';
+import { getOpenAiModel, getSupabase, isSupabaseConfigured } from './supabase';
+import { extractImageUriString, isPortableImageUri, resolveImageSource } from '../utils/imageSource';
 
 const SESSION_USER_KEY = 'pureskin_active_session_user';
 const ACCOUNTS_REGISTRY_KEY = 'pureskin_registered_accounts_v2';
@@ -382,6 +385,10 @@ export const databaseService = {
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured()) {
+        const rawAvatarUri = extractImageUriString(user.avatar);
+        const portableAvatarUrl =
+          rawAvatarUri && isPortableImageUri(rawAvatarUri) ? rawAvatarUri : undefined;
+
         await upsertRowWithColumnFallback(
           supabase,
           'profiles',
@@ -393,6 +400,9 @@ export const databaseService = {
             concerns: user.concerns,
             goals: user.goals,
             location: user.location,
+            ...(user.sensitivity ? { sensitivity: user.sensitivity } : {}),
+            ...(Array.isArray(user.lifestyle) ? { lifestyle: user.lifestyle } : {}),
+            ...(portableAvatarUrl ? { avatar_url: portableAvatarUrl } : {}),
             joined_date: user.joinedDate,
             updated_at: new Date().toISOString(),
           },
@@ -410,7 +420,19 @@ export const databaseService = {
       const uid = await this.getActiveUserId();
       if (!uid) return;
 
-      await AsyncStorage.setItem(getScopedKey(uid, 'scans'), JSON.stringify(scans));
+      try {
+        await AsyncStorage.setItem(getScopedKey(uid, 'scans'), JSON.stringify(scans));
+      } catch (storageErr) {
+        // Guard against Web localStorage 5MB quota by keeping the most recent scans
+        try {
+          await AsyncStorage.setItem(
+            getScopedKey(uid, 'scans'),
+            JSON.stringify(scans.slice(0, 10))
+          );
+        } catch {
+          console.warn('[PureSkin DB] Local scans cache full:', storageErr);
+        }
+      }
 
       const supabase = getSupabase();
       if (supabase && isSupabaseConfigured() && newScan) {
@@ -444,7 +466,7 @@ export const databaseService = {
           detected_concerns: newScan.detectedConcerns || [],
           image_url: imgUrl,
           recommended_routines: newScan.recommendedRoutines || null,
-          ai_model: newScan.aiModel || 'gemini-3.5-flash-lite',
+          ai_model: newScan.aiModel || getOpenAiModel(),
           ai_latency_ms: Math.max(0, Math.round(newScan.aiLatencyMs ?? 0)),
           ai_confidence: Math.max(0, Math.min(100, Math.round(newScan.aiConfidence ?? 90))),
           ai_status: newScan.aiStatus || 'Thành công',
@@ -859,6 +881,15 @@ export const databaseService = {
       } = {};
 
       if (profileRes.data) {
+        const rawSens = String(profileRes.data.sensitivity || '').toLowerCase();
+        const mappedSensitivity: 'Thấp' | 'Trung bình' | 'Cao' | undefined =
+          rawSens.includes('cao') || rawSens.includes('rất')
+            ? 'Cao'
+            : rawSens.includes('thấp') || rawSens.includes('ít') || rawSens.includes('thường')
+            ? 'Thấp'
+            : rawSens.includes('trung') || rawSens.includes('hơi')
+            ? 'Trung bình'
+            : undefined;
         result.profile = {
           name: profileRes.data.full_name,
           email: profileRes.data.email || '',
@@ -867,6 +898,13 @@ export const databaseService = {
           goals: profileRes.data.goals,
           location: profileRes.data.location || 'Việt Nam',
           joinedDate: profileRes.data.joined_date || '11/2026',
+          ...(mappedSensitivity ? { sensitivity: mappedSensitivity } : {}),
+          ...(Array.isArray(profileRes.data.lifestyle)
+            ? { lifestyle: profileRes.data.lifestyle }
+            : {}),
+          ...(profileRes.data.avatar_url
+            ? { avatar: resolveImageSource(profileRes.data.avatar_url) }
+            : {}),
         };
       }
 
@@ -1135,5 +1173,80 @@ export const databaseService = {
     }
 
     return { products, ingredients };
+  },
+
+  // 11. Fetch Live Admin Quiz Options & Public System Settings (Admin -> Mobile Sync)
+  async fetchLiveAdminConfig(): Promise<{
+    quizOptions: RemoteQuizOption[] | null;
+    systemSettings: RemoteSystemSettings | null;
+  }> {
+    const supabase = getSupabase();
+    if (!supabase || !isSupabaseConfigured()) {
+      return { quizOptions: null, systemSettings: null };
+    }
+
+    let quizOptions: RemoteQuizOption[] | null = null;
+    let systemSettings: RemoteSystemSettings | null = null;
+
+    const validGroups = new Set<RemoteQuizGroupKey>([
+      'skin_type',
+      'main_concern',
+      'sensitivity',
+      'lifestyle',
+      'goals',
+    ]);
+
+    try {
+      const { data: quizRows, error: quizErr } = await supabase
+        .from('admin_quiz_options')
+        .select('id, group_key, code, title, description, sort_order, is_active')
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+
+      if (!quizErr && Array.isArray(quizRows) && quizRows.length > 0) {
+        quizOptions = quizRows
+          .filter((r: any) => validGroups.has(r.group_key))
+          .map((r: any) => ({
+            id: String(r.id),
+            groupKey: r.group_key as RemoteQuizGroupKey,
+            code: String(r.code || r.id),
+            title: String(r.title || ''),
+            description: String(r.description || ''),
+            sortOrder: Number(r.sort_order ?? 1),
+          }))
+          .filter(item => item.title.trim().length > 0);
+      }
+    } catch (err) {
+      console.warn('[PureSkin DB] fetchLiveAdminConfig quiz fallback:', err);
+    }
+
+    try {
+      const { data: settingsRow, error: settingsErr } = await supabase
+        .from('admin_system_settings')
+        .select(
+          'ai_model, fallback_mode, daily_scan_limit, api_timeout_sec, auto_generate_routine, sensitive_filter_enabled, auto_error_logging, min_image_confidence'
+        )
+        .eq('id', 'default')
+        .maybeSingle();
+
+      if (!settingsErr && settingsRow) {
+        systemSettings = {
+          aiModel: String(settingsRow.ai_model || getOpenAiModel()),
+          fallbackMode: String(
+            settingsRow.fallback_mode || 'Chỉ dùng kết quả phân tích cloud'
+          ),
+          dailyScanLimit: Math.max(0, Number(settingsRow.daily_scan_limit ?? 10)),
+          apiTimeoutSec: Math.max(5, Number(settingsRow.api_timeout_sec ?? 15)),
+          autoGenerateRoutine: Boolean(settingsRow.auto_generate_routine ?? true),
+          sensitiveFilterEnabled: Boolean(settingsRow.sensitive_filter_enabled ?? true),
+          autoErrorLogging: Boolean(settingsRow.auto_error_logging ?? true),
+          minImageConfidence: Math.max(50, Number(settingsRow.min_image_confidence ?? 80)),
+        };
+      }
+    } catch (err) {
+      console.warn('[PureSkin DB] fetchLiveAdminConfig settings fallback:', err);
+    }
+
+    return { quizOptions, systemSettings };
   },
 };

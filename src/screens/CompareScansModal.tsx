@@ -296,7 +296,7 @@ export const CompareScansModal: React.FC = () => {
               <View style={styles.singleScanNotice}>
                 <Ionicons name="information-circle-outline" size={18} color="#0D9488" />
                 <Text style={styles.singleScanNoticeText}>
-                  Bạn hiện có 1 lần quét khuôn mặt. Hãy nhấn "Quét thêm" để tạo mốc so sánh Trước / Sau!
+                  Bạn hiện có 1 lần quét khuôn mặt. Hãy nhấn &ldquo;Quét thêm&rdquo; để tạo mốc so sánh Trước / Sau!
                 </Text>
               </View>
             )}

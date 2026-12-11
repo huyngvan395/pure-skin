@@ -25,7 +25,7 @@ interface LayerMeta {
   id: HeatmapLayerId;
   label: string;
   primaryZone: string;
-  blobs: Array<{
+  blobs: {
     cx: number;
     cy: number;
     rx: number;
@@ -33,7 +33,7 @@ interface LayerMeta {
     innerColor: string;
     midColor: string;
     intensity: number;
-  }>;
+  }[];
 }
 
 const HEATMAP_LAYERS: LayerMeta[] = [

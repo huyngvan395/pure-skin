@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Dimensions,
+  Platform,
 } from 'react-native';
 import Svg, { Path, Circle, Defs, LinearGradient as SvgGrad, Stop, Line } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +19,10 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 
-const SCREEN_W = Dimensions.get('window').width;
+const SCREEN_W =
+  Platform.OS === 'web'
+    ? Math.min(Dimensions.get('window').width, 412)
+    : Dimensions.get('window').width;
 const CHART_W = Math.max(240, SCREEN_W - 112);
 const CHART_H = 164;
 const PAD_X = 12;
@@ -31,7 +35,7 @@ interface DetailedChartsModalProps {
   onClose: () => void;
 }
 
-const TABS: Array<{ id: DeepTab; label: string; unit: string; color: string; title: string }> = [
+const TABS: { id: DeepTab; label: string; unit: string; color: string; title: string }[] = [
   { id: 'redness', label: 'Mẩn đỏ', unit: '%', color: '#EF4444', title: 'Tiến trình dịu da & giảm mẩn đỏ' },
   { id: 'hydration', label: 'Độ ẩm', unit: '%', color: '#55DBBA', title: 'Tiến trình giữ ẩm tầng sâu' },
   { id: 'sleep', label: 'Giấc ngủ', unit: 'h', color: '#6366F1', title: 'Thời lượng giấc ngủ từ Nhật ký' },
@@ -178,7 +182,7 @@ export const DetailedChartsModal: React.FC<DetailedChartsModalProps> = ({
               <View style={styles.emptyBox}>
                 <Ionicons name="analytics-outline" size={30} color={colors.text.light} />
                 <Text style={styles.emptyText}>
-                  Cần tối thiểu 2 bản ghi thật cho mục "{tabMeta.label}" để vẽ đường xu hướng chi tiết.
+                  Cần tối thiểu 2 bản ghi thật cho mục &ldquo;{tabMeta.label}&rdquo; để vẽ đường xu hướng chi tiết.
                 </Text>
               </View>
             ) : (

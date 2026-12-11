@@ -16,7 +16,6 @@ import { Button } from '../components/common/Button';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
-import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
 import { TagJournalModal } from './TagJournalModal';
 

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { View, Text, Image, StyleSheet, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { resolveImageSource } from '../../utils/imageSource';
-import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
 export interface ProductVisualProfile {

@@ -4,9 +4,9 @@ import { AiLatencyChart } from '../components/AdminCharts';
 import {
   IconActivity,
   IconAlertTriangle,
+  IconClock,
   IconRefresh,
   IconShield,
-  IconSparkles,
   IconTerminal,
 } from '../components/AdminIcons';
 import {
@@ -38,7 +38,7 @@ import { exportToCsv, formatDateVi, formatTimeShortVi } from '../utils/csvExport
 
 const webPointer: ViewStyle = Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {};
 
-const LOG_TABS: Array<'Tất cả' | AiLogStatus> = [
+const LOG_TABS: ('Tất cả' | AiLogStatus)[] = [
   'Tất cả',
   'Thành công',
   'Đang xử lý',
@@ -76,8 +76,17 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let cancelled = false;
+    fetchAiMonitoring().then(res => {
+      if (cancelled) return;
+      setData(res.data);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const tabCounts = useMemo(() => {
     const scans = data?.scans || [];
@@ -164,7 +173,13 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
           label: 'Tổn thương UV',
           val: data.sevenMetricAverages.uvDamage,
           color: adminColors.teal,
-          suffix: '%',
+          suffix: `% · ${
+            data.sevenMetricAverages.uvDamage <= 30
+              ? 'Thấp'
+              : data.sevenMetricAverages.uvDamage <= 60
+              ? 'Trung bình'
+              : 'Cao'
+          }`,
         },
       ]
     : [];
@@ -201,7 +216,7 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
             badgeText="Ổn định"
             badgeTone="mint"
             subtitle={`P95: ${data.p95LatencySec}s · Mục tiêu < 2.5s`}
-            icon={<IconSparkles size={17} color={adminColors.infoDark} />}
+            icon={<IconClock size={17} color={adminColors.infoDark} />}
             iconBg={adminColors.infoBg}
           />
           <KpiCard
@@ -446,8 +461,16 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
               </Text>
             </View>
 
-            {inspectScan.aiErrorMessage ? (
-              <ErrorBanner message={`Thông điệp lỗi AI: ${inspectScan.aiErrorMessage}`} />
+            {inspectScan.aiErrorMessage || inspectScan.aiStatus === 'Cảnh báo' ? (
+              <ErrorBanner
+                tone={inspectScan.aiStatus === 'Cảnh báo' ? 'warning' : 'error'}
+                message={
+                  inspectScan.aiStatus === 'Cảnh báo'
+                    ? inspectScan.aiErrorMessage ||
+                      `Cảnh báo chất lượng ảnh đầu vào: Độ tin cậy ${inspectScan.aiConfidence}% (< ngưỡng 80%).`
+                    : `Thông điệp lỗi AI: ${inspectScan.aiErrorMessage}`
+                }
+              />
             ) : null}
 
             <View style={styles.codeBlock}>
@@ -556,7 +579,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   metricVal: {
-    width: 68,
+    width: 96,
     textAlign: 'right',
     fontFamily: adminFont.family,
     fontSize: 12.5,

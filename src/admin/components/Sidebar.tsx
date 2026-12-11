@@ -3,12 +3,12 @@ import { Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-na
 import { adminColors, adminFont, adminRadius } from '../theme/adminTheme';
 import { AdminRoute, AdminSessionUser } from '../types';
 import {
-  IconActivity,
   IconDashboard,
-  IconLayers,
+  IconDrop,
+  IconList,
   IconLogOut,
+  IconScan,
   IconSettings,
-  IconSparkles,
   IconUsers,
 } from './AdminIcons';
 
@@ -22,11 +22,11 @@ export interface SidebarProps {
   onSignOut: () => void;
 }
 
-const NAV_ITEMS: Array<{
+const NAV_ITEMS: {
   route: AdminRoute;
   label: string;
   renderIcon: (color: string) => React.ReactNode;
-}> = [
+}[] = [
   {
     route: 'overview',
     label: 'Tổng quan',
@@ -40,12 +40,12 @@ const NAV_ITEMS: Array<{
   {
     route: 'ai_monitoring',
     label: 'Phân tích da & AI',
-    renderIcon: color => <IconActivity size={17} color={color} />,
+    renderIcon: color => <IconScan size={17} color={color} />,
   },
   {
     route: 'content',
     label: 'Nội dung & Quiz',
-    renderIcon: color => <IconLayers size={17} color={color} />,
+    renderIcon: color => <IconList size={17} color={color} />,
   },
   {
     route: 'settings',
@@ -68,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Brand Header (Mint #55DBBA logo mark synced with Figma) */}
       <View style={styles.brandHeader}>
         <View style={styles.logoMark}>
-          <IconSparkles size={18} color={adminColors.textWhite} />
+          <IconDrop size={18} color={adminColors.textWhite} />
         </View>
         <View style={{ flex: 1 }}>
           <View style={styles.brandRow}>

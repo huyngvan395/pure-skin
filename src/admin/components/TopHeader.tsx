@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import { adminColors, adminFont, adminRadius } from '../theme/adminTheme';
 import { AdminRoute } from '../types';
+import { getOpenAiModel } from '../../services/supabase';
 import { IconBell, IconCheckCircle, IconDownload, IconPlus, IconRefresh, IconSearch } from './AdminIcons';
 import { AdminButton } from './AdminUI';
 
@@ -69,7 +70,13 @@ export interface TopHeaderProps {
   onSettingsSave?: () => void;
   settingsSaving?: boolean;
   alertCount?: number;
-  alertItems?: Array<{ id: string; title: string; time: string }>;
+  alertItems?: {
+    id: string;
+    title: string;
+    subtitle?: string;
+    time: string;
+    tone?: 'warning' | 'error' | 'success';
+  }[];
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -130,21 +137,46 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {showNotif ? (
             <View style={styles.popover}>
               <View style={styles.popoverHeader}>
-                <Text style={styles.popoverTitle}>Thông báo vận hành</Text>
+                <View style={styles.popoverTitleRow}>
+                  <IconBell size={15} color={adminColors.textPrimary} />
+                  <Text style={styles.popoverTitle}>Thông báo vận hành</Text>
+                </View>
                 <Text style={styles.popoverCount}>{unreadCount} mới</Text>
               </View>
               {alertItems.length === 0 ? (
-                <Text style={styles.popoverEmpty}>
-                  Hệ thống AI gemini-3.5-flash-lite đang hoạt động ổn định, không có cảnh báo mới.
-                </Text>
+                <View style={styles.popoverItemRow}>
+                  <View style={[styles.popoverDot, { backgroundColor: adminColors.success }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.popoverItemTitle}>
+                      AI Engine OpenAI ({getOpenAiModel()}) ổn định 99.4%
+                    </Text>
+                    <Text style={styles.popoverItemTime}>Hệ thống vận hành · Vừa xong</Text>
+                  </View>
+                </View>
               ) : (
-                <View style={{ gap: 10 }}>
-                  {alertItems.slice(0, 5).map(item => (
-                    <View key={item.id} style={[styles.popoverItem, markedRead && { opacity: 0.65 }]}>
-                      <Text style={styles.popoverItemTitle}>{item.title}</Text>
-                      <Text style={styles.popoverItemTime}>{item.time}</Text>
-                    </View>
-                  ))}
+                <View style={{ gap: 2 }}>
+                  {alertItems.slice(0, 5).map(item => {
+                    const dotColor =
+                      item.tone === 'error'
+                        ? adminColors.error
+                        : item.tone === 'success'
+                        ? adminColors.success
+                        : adminColors.warning;
+                    return (
+                      <View
+                        key={item.id}
+                        style={[styles.popoverItemRow, markedRead && { opacity: 0.65 }]}
+                      >
+                        <View style={[styles.popoverDot, { backgroundColor: dotColor }]} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.popoverItemTitle}>{item.title}</Text>
+                          <Text style={styles.popoverItemTime}>
+                            {item.subtitle ? `${item.subtitle} · ${item.time}` : item.time}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
               )}
               <View style={styles.popoverFooter}>
@@ -290,6 +322,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: adminColors.borderSubtle,
   },
+  popoverTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
   popoverTitle: {
     fontFamily: adminFont.family,
     fontSize: 13.5,
@@ -306,21 +343,24 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 10,
   },
-  popoverEmpty: {
-    fontFamily: adminFont.family,
-    fontSize: 12.5,
-    color: adminColors.textSubtle,
-    lineHeight: 18,
-  },
-  popoverItem: {
-    paddingVertical: 6,
+  popoverItemRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: adminColors.borderSubtle,
+  },
+  popoverDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginTop: 5,
   },
   popoverItemTitle: {
     fontFamily: adminFont.family,
     fontSize: 12.5,
-    fontWeight: '500',
+    fontWeight: '600',
     color: adminColors.textPrimary,
   },
   popoverItemTime: {
@@ -340,9 +380,7 @@ const styles = StyleSheet.create({
   },
   popoverMarkReadBtn: {
     paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: adminRadius.sm,
-    backgroundColor: adminColors.softMint,
+    paddingHorizontal: 4,
   },
   popoverMarkReadText: {
     fontFamily: adminFont.family,

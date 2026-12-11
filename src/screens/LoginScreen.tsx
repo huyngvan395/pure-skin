@@ -17,32 +17,42 @@ import { Input } from '../components/common/Input';
 import { Button } from '../components/common/Button';
 import { useApp } from '../store/AppContext';
 import { getSupabase, isSupabaseConfigured } from '../services/supabase';
+import { TermsPrivacyModal } from './TermsPrivacyModal';
 
 const REMEMBERED_EMAIL_KEY = 'pureskin_remembered_email';
 const REMEMBERED_NAME_KEY = 'pureskin_remembered_name';
 
 export const LoginScreen: React.FC = () => {
   const {
+    currentScreen,
     setCurrentScreen,
     signInWithSupabase,
     signUpWithSupabase,
-    isSupabaseReady,
   } = useApp();
 
-  const [isRegister, setIsRegister] = useState<boolean>(false);
+  const [isRegister, setIsRegister] = useState<boolean>(currentScreen === 'register');
+  const [prevScreen, setPrevScreen] = useState(currentScreen);
   const [name, setName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [rememberMe, setRememberMe] = useState<boolean>(true);
   const [acceptedTerms, setAcceptedTerms] = useState<boolean>(true);
+  const [termsModalTab, setTermsModalTab] = useState<'terms' | 'privacy' | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'error' | 'info';
     text: string;
   } | null>(null);
 
+  if (currentScreen !== prevScreen) {
+    setPrevScreen(currentScreen);
+    setIsRegister(currentScreen === 'register');
+    setBannerMessage(null);
+  }
+
   useEffect(() => {
+    if (currentScreen === 'register') return;
     (async () => {
       try {
         const [savedEmail, savedName] = await Promise.all([
@@ -55,7 +65,7 @@ export const LoginScreen: React.FC = () => {
         // Ignore
       }
     })();
-  }, []);
+  }, [currentScreen]);
 
   const handleSubmit = async () => {
     setBannerMessage(null);
@@ -130,16 +140,20 @@ export const LoginScreen: React.FC = () => {
       }
 
       setLoading(false);
-      setCurrentScreen('main');
+      // Sau khi đăng ký tài khoản mới → chuyển sang Quiz 1..5 để khảo sát & lưu vào hồ sơ
+      // Sau khi đăng nhập tài khoản có sẵn → vào thẳng màn hình chính
+      setCurrentScreen(isRegister ? 'quiz' : 'main');
     } catch (e: any) {
       setLoading(false);
       const rawMsg = e?.message || '';
       if (rawMsg.toLowerCase().includes('rate limit') || rawMsg.toLowerCase().includes('over_email_send_rate_limit')) {
         setBannerMessage({
           type: 'info',
-          text: 'Tài khoản đã được kích hoạt an toàn. Đang chuyển vào ứng dụng...',
+          text: isRegister
+            ? 'Tài khoản đã được kích hoạt an toàn. Đang chuyển sang khảo sát làn da...'
+            : 'Tài khoản đã được kích hoạt an toàn. Đang chuyển vào ứng dụng...',
         });
-        setTimeout(() => setCurrentScreen('main'), 600);
+        setTimeout(() => setCurrentScreen(isRegister ? 'quiz' : 'main'), 600);
         return;
       }
       setBannerMessage({
@@ -249,7 +263,7 @@ export const LoginScreen: React.FC = () => {
 
           <Input
             label="Địa chỉ Email"
-            placeholder="Nhập email (VD: ngvanhuy0000@gmail.com)"
+            placeholder="Nhập email của bạn"
             keyboardType="email-address"
             autoCapitalize="none"
             iconName="mail-outline"
@@ -278,19 +292,33 @@ export const LoginScreen: React.FC = () => {
           )}
 
           {isRegister ? (
-            <TouchableOpacity
-              style={styles.termsRow}
-              onPress={() => setAcceptedTerms(!acceptedTerms)}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.checkbox, acceptedTerms && styles.checkboxActive]}>
-                {acceptedTerms && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
-              </View>
+            <View style={styles.termsRow}>
+              <TouchableOpacity
+                onPress={() => setAcceptedTerms(!acceptedTerms)}
+                activeOpacity={0.8}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <View style={[styles.checkbox, acceptedTerms && styles.checkboxActive]}>
+                  {acceptedTerms && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                </View>
+              </TouchableOpacity>
               <Text style={styles.termsText}>
-                Tôi đồng ý với <Text style={styles.switchModeHighlight}>Điều khoản dịch vụ</Text> và{' '}
-                <Text style={styles.switchModeHighlight}>Chính sách quyền riêng tư</Text>
+                Tôi đồng ý với{' '}
+                <Text
+                  style={styles.termsLink}
+                  onPress={() => setTermsModalTab('terms')}
+                >
+                  Điều khoản dịch vụ
+                </Text>{' '}
+                và{' '}
+                <Text
+                  style={styles.termsLink}
+                  onPress={() => setTermsModalTab('privacy')}
+                >
+                  Chính sách quyền riêng tư
+                </Text>
               </Text>
-            </TouchableOpacity>
+            </View>
           ) : (
             <View style={styles.optionsRow}>
               <TouchableOpacity
@@ -356,7 +384,9 @@ export const LoginScreen: React.FC = () => {
             style={styles.switchMode}
             onPress={() => {
               setBannerMessage(null);
-              setIsRegister(!isRegister);
+              const nextIsRegister = !isRegister;
+              setIsRegister(nextIsRegister);
+              setCurrentScreen(nextIsRegister ? 'register' : 'login');
             }}
           >
             <Text style={styles.switchModeText}>
@@ -383,6 +413,12 @@ export const LoginScreen: React.FC = () => {
           <Text style={styles.supportText}>Cần hỗ trợ?</Text>
         </TouchableOpacity>
       </View>
+      <TermsPrivacyModal
+        visible={termsModalTab !== null}
+        initialTab={termsModalTab || 'terms'}
+        onClose={() => setTermsModalTab(null)}
+        onAccept={() => setAcceptedTerms(true)}
+      />
     </ScreenContainer>
   );
 };
@@ -567,6 +603,11 @@ const styles = StyleSheet.create({
   switchModeHighlight: {
     color: colors.primaryDark,
     fontWeight: typography.weight.bold,
+  },
+  termsLink: {
+    color: colors.teal,
+    fontWeight: typography.weight.bold,
+    textDecorationLine: 'underline',
   },
   footer: {
     paddingVertical: spacing.md,

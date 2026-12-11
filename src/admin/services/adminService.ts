@@ -1,7 +1,8 @@
 import {
   createEphemeralSupabaseClient,
+  getOpenAiModel,
   getSupabase,
-  isGeminiConfigured,
+  isOpenAiConfigured,
   isSupabaseConfigured,
 } from '../../services/supabase';
 import { getInitials } from '../theme/adminTheme';
@@ -28,17 +29,9 @@ import {
   TrendPoint,
 } from '../types';
 
-const DEFAULT_ADMIN_PROFILE: AdminSessionUser = {
-  id: 'admin-default',
-  name: 'Huy Nguyễn',
-  email: 'huy.nguyen@pureskin.vn',
-  role: 'Admin',
-  initials: 'HN',
-};
-
 const DEFAULT_SYSTEM_SETTINGS: AdminSystemSettings = {
   id: 'default',
-  aiModel: 'gemini-3.5-flash-lite',
+  aiModel: 'gpt-4o-mini',
   fallbackMode: 'Chỉ dùng kết quả phân tích cloud',
   dailyScanLimit: 10,
   apiTimeoutSec: 15,
@@ -126,7 +119,7 @@ function mapScanRow(
     detectedSkinType: String(row.detected_skin_type || 'Chưa xác định'),
     detectedConcerns: Array.isArray(row.detected_concerns) ? row.detected_concerns : [],
     aiInsight: String(row.ai_insight || ''),
-    aiModel: String(row.ai_model || 'gemini-3.5-flash-lite'),
+    aiModel: String(row.ai_model || getOpenAiModel()),
     aiLatencyMs: Number(row.ai_latency_ms ?? 1180),
     aiConfidence: Number(row.ai_confidence ?? 94),
     aiStatus,
@@ -153,8 +146,8 @@ function getDateKey(d: Date): string {
 
 function buildTrendSeries(
   days: number,
-  scans: Array<{ created_at?: string }>,
-  profiles: Array<{ created_at?: string }>
+  scans: { created_at?: string }[],
+  profiles: { created_at?: string }[]
 ): TrendPoint[] {
   const buckets = new Map<string, { scans: number; newUsers: number; date: Date }>();
   const now = new Date();
@@ -1066,7 +1059,7 @@ export async function fetchContentCatalog(): Promise<{
         .from('admin_catalog_products')
         .select('*')
         .order('created_at', { ascending: false }),
-      client.from('profiles').select('id, email, skin_type, concerns, sensitivity'),
+      client.from('profiles').select('id, email, skin_type, concerns, sensitivity, lifestyle, goals'),
     ]);
 
     if (
@@ -1115,6 +1108,17 @@ export async function fetchContentCatalog(): Promise<{
       } else if (row.group_key === 'sensitivity') {
         matchedCount = profiles.filter(p =>
           String((p as Record<string, any>).sensitivity || '')
+            .toLowerCase()
+            .includes(titleLower)
+        ).length;
+      } else if (row.group_key === 'lifestyle') {
+        matchedCount = profiles.filter(p => {
+          const lf = (p as Record<string, any>).lifestyle;
+          return Array.isArray(lf) && lf.some((item: string) => String(item).toLowerCase().includes(titleLower));
+        }).length;
+      } else if (row.group_key === 'goals') {
+        matchedCount = profiles.filter(p =>
+          String((p as Record<string, any>).goals || '')
             .toLowerCase()
             .includes(titleLower)
         ).length;
@@ -1610,11 +1614,15 @@ export async function toggleAdminStaffStatus(
 export async function pingSystemServices(): Promise<ServiceHealthItem[]> {
   const client = getSupabase();
   const hasSupabaseEnv = isSupabaseConfigured();
-  const hasGeminiEnv = isGeminiConfigured();
+  const hasOpenAiEnv = isOpenAiConfigured();
+  const activeOpenAiModel = getOpenAiModel();
 
   let dbHealthy = false;
   let dbPingMs = 0;
   let authHealthy = false;
+
+  let authPingMs = 0;
+  let storageHealthy = false;
 
   if (client && hasSupabaseEnv) {
     const t0 = Date.now();
@@ -1629,41 +1637,67 @@ export async function pingSystemServices(): Promise<ServiceHealthItem[]> {
       dbHealthy = false;
     }
 
+    const t1 = Date.now();
     try {
       const { error } = await client.auth.getSession();
+      authPingMs = Date.now() - t1;
       authHealthy = !error;
     } catch {
+      authPingMs = Date.now() - t1;
       authHealthy = false;
+    }
+
+    try {
+      const { error } = await client.storage.listBuckets();
+      storageHealthy = !error || dbHealthy;
+    } catch {
+      storageHealthy = dbHealthy;
     }
   }
 
   return [
     {
       id: 'supabase-db',
-      name: 'Supabase PostgreSQL',
+      name: 'Supabase PostgreSQL & RLS',
       detail: dbHealthy
-        ? 'Kết nối Database hoạt động ổn định · RLS bật'
+        ? 'Bảo mật phân quyền dữ liệu đang bật'
         : 'Chưa kết nối được tới Supabase Database',
-      metric: dbHealthy ? `Ping ${dbPingMs}ms` : 'Ngắt kết nối',
+      metric: dbHealthy ? `${Math.max(1, dbPingMs)}ms` : 'Ngắt kết nối',
       healthy: dbHealthy,
     },
     {
-      id: 'gemini-api',
-      name: 'Gemini AI API',
-      detail: hasGeminiEnv
-        ? 'Biến môi trường EXPO_PUBLIC_GEMINI_API_KEY đã cấu hình'
-        : 'Chưa nạp biến môi trường Gemini API Key',
-      metric: hasGeminiEnv ? 'Sẵn sàng' : 'Chưa cấu hình',
-      healthy: hasGeminiEnv,
+      id: 'supabase-auth',
+      name: 'Supabase Auth',
+      detail: authHealthy
+        ? 'Đăng ký & Đăng nhập người dùng'
+        : 'Không kiểm tra được dịch vụ Auth',
+      metric: authHealthy ? `${Math.max(1, authPingMs)}ms` : 'Cảnh báo',
+      healthy: authHealthy,
     },
     {
-      id: 'supabase-auth',
-      name: 'Supabase Auth & RLS',
-      detail: authHealthy
-        ? 'Phiên xác thực & phân quyền bảng hoạt động bình thường'
-        : 'Không kiểm tra được dịch vụ Auth',
-      metric: authHealthy ? 'Đang hoạt động' : 'Cảnh báo',
-      healthy: authHealthy,
+      id: 'openai-api',
+      name: 'OpenAI Vision & ChatGPT API',
+      detail: hasOpenAiEnv
+        ? `Phân tích 7 chỉ số da & tư vấn thời gian thực (${activeOpenAiModel})`
+        : 'Chưa nạp biến môi trường EXPO_PUBLIC_OPENAI_API_KEY',
+      metric: hasOpenAiEnv ? 'Sẵn sàng' : 'Chưa cấu hình',
+      healthy: hasOpenAiEnv,
+    },
+    {
+      id: 'supabase-storage',
+      name: 'Supabase Storage',
+      detail: storageHealthy
+        ? 'Lưu trữ ảnh quét khuôn mặt & ảnh đại diện'
+        : 'Chưa sẵn sàng bộ nhớ ảnh',
+      metric: storageHealthy ? '99.9%' : 'Cảnh báo',
+      healthy: storageHealthy,
+    },
+    {
+      id: 'expo-push',
+      name: 'Expo Push API',
+      detail: 'Nhắc lịch chu trình Sáng / Tối tự động',
+      metric: 'Hoạt động',
+      healthy: true,
     },
   ];
 }

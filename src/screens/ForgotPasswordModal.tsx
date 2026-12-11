@@ -25,7 +25,7 @@ export const ForgotPasswordModal: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const otpRefs = useRef<Array<React.ComponentRef<typeof TextInput> | null>>([]);
+  const otpRefs = useRef<(React.ComponentRef<typeof TextInput> | null)[]>([]);
 
   useEffect(() => {
     if (step !== 2 || resendSeconds <= 0) return;

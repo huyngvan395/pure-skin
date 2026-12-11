@@ -8,6 +8,7 @@ import {
   ScrollView 
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
 import { Button } from '../components/common/Button';
@@ -44,7 +45,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     { id: 'b_m5', order: 5, name: 'Kem chống nắng', category: 'Bảo vệ SPF 50+', completed: false, durationMinutes: 2, productName: 'La Roche-Posay Anthelios' },
   ]);
 
-  const [nightSteps, setNightSteps] = useState<RoutineStep[]>([
+  const [nightSteps] = useState<RoutineStep[]>([
     { id: 'b_n1', order: 1, name: 'Tẩy trang', category: 'Làm sạch kép', completed: false, durationMinutes: 3, productName: 'Bioderma Sensibio' },
     { id: 'b_n2', order: 2, name: 'Sữa rửa mặt', category: 'Làm sạch sâu', completed: false, durationMinutes: 2, productName: 'CeraVe Foaming Cleanser' },
     { id: 'b_n3', order: 3, name: 'Serum Retinol 0.5%', category: 'Điều trị & Tái tạo', completed: false, durationMinutes: 3, productName: 'Paula’s Choice Retinol' },
@@ -107,10 +108,58 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   // Render Step 2: Goal & Budget (Figma 45:848)
   const renderGoalBudget = () => {
     const goals = [
-      { id: 'acne', title: 'Mụn', subtitle: 'Trị mụn và ngăn mụn mới hình thành', icon: 'shield-checkmark-outline' },
-      { id: 'aging', title: 'Chống lão hóa', subtitle: 'Giảm nếp nhăn li ti và tăng độ săn chắc', icon: 'sparkles-outline' },
-      { id: 'hydrate', title: 'Độ ẩm', subtitle: 'Cấp ẩm sâu và phục hồi hàng rào bảo vệ', icon: 'water-outline' },
-      { id: 'bright', title: 'Làm sáng da', subtitle: 'Mờ thâm nám và đều màu rạng rỡ', icon: 'sunny-outline' },
+      {
+        id: 'acne',
+        title: 'Mụn',
+        subtitle: 'Trị mụn và ngăn mụn mới hình thành',
+        iconBg: '#FEF2F2',
+        iconColor: '#F87171',
+        svg: {
+          viewBox: '0 0 13.5 18',
+          width: 15,
+          height: 20,
+          d: 'M6.75 18C3.02344 18 0 14.9766 0 11.25C0 8.04375 4.57734 2.02852 5.85703 0.411328C6.06797 0.147656 6.38086 0 6.71836 0H6.78164C7.11914 0 7.43203 0.147656 7.64297 0.411328C8.92266 2.02852 13.5 8.04375 13.5 11.25C13.5 14.9766 10.4766 18 6.75 18ZM3.375 11.8125C3.375 11.5031 3.12188 11.25 2.8125 11.25C2.50312 11.25 2.25 11.5031 2.25 11.8125C2.25 13.9887 4.01133 15.75 6.1875 15.75C6.49687 15.75 6.75 15.4969 6.75 15.1875C6.75 14.8781 6.49687 14.625 6.1875 14.625C4.63359 14.625 3.375 13.3664 3.375 11.8125Z',
+        },
+      },
+      {
+        id: 'aging',
+        title: 'Chống lão hóa',
+        subtitle: 'Giảm nếp nhăn li ti và tăng độ săn chắc',
+        iconBg: '#FAF5FF',
+        iconColor: '#C084FC',
+        svg: {
+          viewBox: '0 0 18 18',
+          width: 20,
+          height: 20,
+          d: 'M2.63672 2.63672L1.44141 1.44141C0.910547 0.910547 0 1.28672 0 2.03555V5.90625C0 6.37383 0.376172 6.75 0.84375 6.75H4.71445C5.4668 6.75 5.84297 5.83945 5.31211 5.30859L4.2293 4.22578C5.44922 3.00586 7.13672 2.25 9 2.25C12.7266 2.25 15.75 5.27344 15.75 9C15.75 12.7266 12.7266 15.75 9 15.75C7.56563 15.75 6.23672 15.3035 5.14336 14.5406C4.63359 14.1855 3.93398 14.3086 3.57539 14.8184C3.2168 15.3281 3.34336 16.0277 3.85312 16.3863C5.31562 17.4023 7.09102 18 9 18C13.9711 18 18 13.9711 18 9C18 4.02891 13.9711 0 9 0C6.51445 0 4.26445 1.00898 2.63672 2.63672ZM9 4.5C8.53242 4.5 8.15625 4.87617 8.15625 5.34375V9C8.15625 9.225 8.24414 9.43945 8.40234 9.59766L10.9336 12.1289C11.2641 12.4594 11.7984 12.4594 12.1254 12.1289C12.4523 11.7984 12.4559 11.2641 12.1254 10.9371L9.84023 8.65195V5.34375C9.84023 4.87617 9.46406 4.5 8.99648 4.5H9Z',
+        },
+      },
+      {
+        id: 'hydrate',
+        title: 'Độ ẩm',
+        subtitle: 'Cấp ẩm sâu và phục hồi hàng rào bảo vệ',
+        iconBg: '#EFF6FF',
+        iconColor: '#60A5FA',
+        svg: {
+          viewBox: '0 0 13.5 18',
+          width: 15,
+          height: 20,
+          d: 'M6.75 18C3.02344 18 0 14.9766 0 11.25C0 8.04375 4.57734 2.02852 5.85703 0.411328C6.06797 0.147656 6.38086 0 6.71836 0H6.78164C7.11914 0 7.43203 0.147656 7.64297 0.411328C8.92266 2.02852 13.5 8.04375 13.5 11.25C13.5 14.9766 10.4766 18 6.75 18ZM3.375 11.8125C3.375 11.5031 3.12188 11.25 2.8125 11.25C2.50312 11.25 2.25 11.5031 2.25 11.8125C2.25 13.9887 4.01133 15.75 6.1875 15.75C6.49687 15.75 6.75 15.4969 6.75 15.1875C6.75 14.8781 6.49687 14.625 6.1875 14.625C4.63359 14.625 3.375 13.3664 3.375 11.8125Z',
+        },
+      },
+      {
+        id: 'bright',
+        title: 'Làm sáng da',
+        subtitle: 'Mờ thâm nám và đều màu rạng rỡ',
+        iconBg: '#FEFCE8',
+        iconColor: '#FACC15',
+        svg: {
+          viewBox: '0 0 18 18',
+          width: 20,
+          height: 20,
+          d: 'M12.7091 0.0425126C12.8848 0.116341 13.0114 0.274544 13.0466 0.460872L13.7462 4.25423L17.5395 4.95033C17.7259 4.98548 17.8841 5.11204 17.9579 5.28782C18.0317 5.46361 18.0106 5.664 17.9016 5.8222L15.7114 9.00033L17.9016 12.1749C18.0106 12.3331 18.0317 12.5335 17.9579 12.7093C17.8841 12.8851 17.7259 13.0117 17.5395 13.0468L13.7462 13.7464L13.0466 17.5398C13.0114 17.7261 12.8848 17.8843 12.7091 17.9581C12.5333 18.032 12.3329 18.0109 12.1747 17.9019L9.00008 15.7117L5.82547 17.9019C5.66727 18.0109 5.46688 18.032 5.2911 17.9581C5.11531 17.8843 4.98875 17.7261 4.9536 17.5398L4.25399 13.7464L0.460628 13.0468C0.2743 13.0117 0.116097 12.8851 0.0422684 12.7093C-0.0315597 12.5335 -0.0104659 12.3331 0.0985184 12.1749L2.28875 9.00033L0.0985184 5.82572C-0.0104659 5.66751 -0.0315597 5.46712 0.0422684 5.29134C0.116097 5.11556 0.2743 4.989 0.460628 4.95384L4.25399 4.25423L4.9536 0.460872C4.98875 0.274544 5.11531 0.116341 5.2911 0.0425126C5.46688 -0.0313155 5.66727 -0.0102218 5.82547 0.0987626L9.00008 2.289L12.1747 0.0987626C12.3329 -0.0102218 12.5333 -0.0313155 12.7091 0.0425126ZM5.62508 9.00033C5.62508 8.10522 5.98066 7.24677 6.6136 6.61384C7.24653 5.9809 8.10497 5.62532 9.00008 5.62532C9.89519 5.62532 10.7536 5.9809 11.3866 6.61384C12.0195 7.24677 12.3751 8.10522 12.3751 9.00033C12.3751 9.89543 12.0195 10.7539 11.3866 11.3868C10.7536 12.0197 9.89519 12.3753 9.00008 12.3753C8.10497 12.3753 7.24653 12.0197 6.6136 11.3868C5.98066 10.7539 5.62508 9.89543 5.62508 9.00033ZM13.5001 9.00033C13.5001 7.80685 13.026 6.66226 12.1821 5.81834C11.3381 4.97443 10.1936 4.50032 9.00008 4.50032C7.80661 4.50032 6.66201 4.97443 5.8181 5.81834C4.97419 6.66226 4.50008 7.80685 4.50008 9.00033C4.50008 10.1938 4.97419 11.3384 5.8181 12.1823C6.66201 13.0262 7.80661 13.5003 9.00008 13.5003C10.1936 13.5003 11.3381 13.0262 12.1821 12.1823C13.026 11.3384 13.5001 10.1938 13.5001 9.00033Z',
+        },
+      },
     ];
 
     const budgets = [
@@ -134,14 +183,16 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                 onPress={() => setSelectedGoal(g.id)}
                 activeOpacity={0.7}
               >
-                <View style={[styles.optionIcon, isSelected && styles.optionIconActive]}>
-                  <Ionicons name={g.icon as any} size={22} color={isSelected ? colors.primary : colors.text.subtle} />
+                <View style={[styles.optionIcon, { backgroundColor: g.iconBg }]}>
+                  <Svg width={g.svg.width} height={g.svg.height} viewBox={g.svg.viewBox}>
+                    <Path d={g.svg.d} fill={g.iconColor} />
+                  </Svg>
                 </View>
                 <View style={styles.optionTextContainer}>
                   <Text style={[styles.optionTitle, isSelected && styles.optionTitleActive]}>{g.title}</Text>
                   <Text style={styles.optionSub}>{g.subtitle}</Text>
                 </View>
-                {isSelected && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+                {isSelected && <Ionicons name="checkmark-circle" size={22} color={colors.primary} style={{ marginLeft: spacing.sm }} />}
               </TouchableOpacity>
             );
           })}

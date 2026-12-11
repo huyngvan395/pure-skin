@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
-import { IconDrop, IconEye, IconMoon, IconSearch } from '../components/AdminIcons';
+import {
+  IconChevronDown,
+  IconDrop,
+  IconEye,
+  IconMoon,
+  IconSearch,
+} from '../components/AdminIcons';
 import {
   AccountStatusBadge,
   AdminButton,
@@ -36,7 +42,16 @@ import { exportToCsv, formatDateVi, formatRelativeTimeVi } from '../utils/csvExp
 const webPointer: ViewStyle = Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {};
 
 const SKIN_FILTERS = ['Tất cả', 'Da dầu', 'Da hỗn hợp', 'Da khô', 'Da nhạy cảm', 'Da thường'];
-const STATUS_FILTERS: Array<'Tất cả' | AccountStatus> = [
+const SENSITIVITY_FILTERS = [
+  'Tất cả',
+  'Rất nhạy cảm',
+  'Hơi nhạy cảm',
+  'Da thường',
+  'Không chắc',
+  'Ít nhạy cảm',
+  'Thỉnh thoảng',
+];
+const STATUS_FILTERS: ('Tất cả' | AccountStatus)[] = [
   'Tất cả',
   'Hoạt động',
   'Tạm khóa',
@@ -63,7 +78,9 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
 
   const [localSearch, setLocalSearch] = useState('');
   const [skinFilter, setSkinFilter] = useState('Tất cả');
+  const [sensitivityFilter, setSensitivityFilter] = useState('Tất cả');
   const [statusFilter, setStatusFilter] = useState<'Tất cả' | AccountStatus>('Tất cả');
+  const [openDropdown, setOpenDropdown] = useState<'skin' | 'sensitivity' | 'status' | null>(null);
   const [page, setPage] = useState(1);
 
   // Detail Drawer state
@@ -84,9 +101,20 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
     setLoading(false);
   }, []);
 
+  const [weekAgoMs] = useState(() => Date.now() - 7 * 86400000);
+
   useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+    let cancelled = false;
+    fetchUsers().then(res => {
+      if (cancelled) return;
+      setUsers(res.users);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const combinedSearch = (localSearch || globalSearch).trim().toLowerCase();
 
@@ -95,16 +123,22 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
       if (skinFilter !== 'Tất cả' && !u.skinType.toLowerCase().includes(skinFilter.toLowerCase())) {
         return false;
       }
+      if (
+        sensitivityFilter !== 'Tất cả' &&
+        !u.sensitivity.toLowerCase().includes(sensitivityFilter.toLowerCase())
+      ) {
+        return false;
+      }
       if (statusFilter !== 'Tất cả' && u.accountStatus !== statusFilter) {
         return false;
       }
       if (combinedSearch) {
-        const hay = `${u.fullName} ${u.email} ${u.skinType} ${u.location} ${u.concerns.join(' ')}`.toLowerCase();
+        const hay = `${u.fullName} ${u.email} ${u.skinType} ${u.sensitivity} ${u.location} ${u.concerns.join(' ')}`.toLowerCase();
         if (!hay.includes(combinedSearch)) return false;
       }
       return true;
     });
-  }, [users, skinFilter, statusFilter, combinedSearch]);
+  }, [users, skinFilter, sensitivityFilter, statusFilter, combinedSearch]);
 
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -207,14 +241,30 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
     const locked = users.filter(u => u.accountStatus === 'Tạm khóa').length;
     const scannedPct = total > 0 ? Math.round((withScans / total) * 100) : 0;
     const lockedPct = total > 0 ? ((locked / total) * 100).toFixed(1) : '0.0';
-    return { total, withScans, scannedPct, totalJournals, locked, lockedPct };
-  }, [users]);
+    const joinedThisWeek = users.filter(u => {
+      const t = Date.parse(u.createdAt);
+      return !Number.isNaN(t) && t >= weekAgoMs;
+    }).length;
+    const avgJournalsPerUser = total > 0 ? (totalJournals / total).toFixed(1) : '0.0';
+    return {
+      total,
+      withScans,
+      scannedPct,
+      totalJournals,
+      locked,
+      lockedPct,
+      joinedThisWeek,
+      avgJournalsPerUser,
+    };
+  }, [users, weekAgoMs]);
 
   const latestScan = detailData?.scans?.[0] || null;
   const resetFilters = () => {
     setLocalSearch('');
     setSkinFilter('Tất cả');
+    setSensitivityFilter('Tất cả');
     setStatusFilter('Tất cả');
+    setOpenDropdown(null);
     setPage(1);
   };
 
@@ -228,7 +278,9 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
             <Text style={styles.summaryVal}>{summaryStats.total.toLocaleString('vi-VN')}</Text>
             <View style={[styles.summaryBadge, { backgroundColor: adminColors.softMint }]}>
               <Text style={[styles.summaryBadgeText, { color: adminColors.teal }]}>
-                App PureSkin
+                {summaryStats.joinedThisWeek > 0
+                  ? `+${summaryStats.joinedThisWeek} tuần này`
+                  : 'App PureSkin'}
               </Text>
             </View>
           </View>
@@ -247,14 +299,14 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
         </View>
 
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Tổng nhật ký làn da</Text>
+          <Text style={styles.summaryLabel}>Nhật ký hoạt động (7 ngày)</Text>
           <View style={styles.summaryBottom}>
             <Text style={styles.summaryVal}>
               {summaryStats.totalJournals.toLocaleString('vi-VN')}
             </Text>
             <View style={[styles.summaryBadge, { backgroundColor: adminColors.purpleBg }]}>
               <Text style={[styles.summaryBadgeText, { color: adminColors.purpleDark }]}>
-                Đã ghi nhận
+                TB {summaryStats.avgJournalsPerUser} bài/user
               </Text>
             </View>
           </View>
@@ -275,8 +327,8 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
 
       {error ? <ErrorBanner message={error} onRetry={loadUsers} /> : null}
 
-      {/* Filter Bar (1:1 Figma Screen 02) */}
-      <AdminCard style={styles.filterCard}>
+      {/* Filter Bar (1:1 Figma Screen 02 — Search + 3 Compact Dropdowns) */}
+      <AdminCard style={[styles.filterCard, { zIndex: 25 }]}>
         <View style={styles.filterTop}>
           <View style={styles.searchWrap}>
             <IconSearch size={15} color={adminColors.textLight} />
@@ -292,47 +344,165 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
             />
           </View>
 
-          <View style={styles.pillGroup}>
-            {SKIN_FILTERS.map(f => {
-              const active = skinFilter === f;
-              return (
-                <Pressable
-                  key={f}
-                  onPress={() => {
-                    setSkinFilter(f);
-                    setPage(1);
-                  }}
-                  style={[styles.filterPill, active && styles.filterPillActive, webPointer]}
-                >
-                  <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                    {f === 'Tất cả' ? 'Loại da: Tất cả' : f}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          {/* Dropdown 1: Loại da */}
+          <View style={styles.dropdownWrap}>
+            <Pressable
+              onPress={() => setOpenDropdown(prev => (prev === 'skin' ? null : 'skin'))}
+              style={[
+                styles.dropdownTrigger,
+                skinFilter !== 'Tất cả' && styles.filterPillActive,
+                webPointer,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  skinFilter !== 'Tất cả' && styles.filterPillTextActive,
+                ]}
+              >
+                Loại da: {skinFilter}
+              </Text>
+              <IconChevronDown
+                size={14}
+                color={skinFilter !== 'Tất cả' ? adminColors.teal : adminColors.textSubtle}
+              />
+            </Pressable>
+            {openDropdown === 'skin' ? (
+              <View style={styles.dropdownMenu}>
+                {SKIN_FILTERS.map(f => {
+                  const active = skinFilter === f;
+                  return (
+                    <Pressable
+                      key={f}
+                      onPress={() => {
+                        setSkinFilter(f);
+                        setOpenDropdown(null);
+                        setPage(1);
+                      }}
+                      style={[styles.dropdownOption, active && styles.dropdownOptionActive, webPointer]}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownOptionText,
+                          active && styles.dropdownOptionTextActive,
+                        ]}
+                      >
+                        {f}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
 
-          <View style={styles.pillGroup}>
-            {STATUS_FILTERS.map(st => {
-              const active = statusFilter === st;
-              return (
-                <Pressable
-                  key={st}
-                  onPress={() => {
-                    setStatusFilter(st);
-                    setPage(1);
-                  }}
-                  style={[styles.filterPill, active && styles.filterPillActive, webPointer]}
-                >
-                  <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                    {st === 'Tất cả' ? 'Trạng thái: Tất cả' : st}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          {/* Dropdown 2: Độ nhạy cảm */}
+          <View style={styles.dropdownWrap}>
+            <Pressable
+              onPress={() =>
+                setOpenDropdown(prev => (prev === 'sensitivity' ? null : 'sensitivity'))
+              }
+              style={[
+                styles.dropdownTrigger,
+                sensitivityFilter !== 'Tất cả' && styles.filterPillActive,
+                webPointer,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  sensitivityFilter !== 'Tất cả' && styles.filterPillTextActive,
+                ]}
+              >
+                Độ nhạy cảm: {sensitivityFilter}
+              </Text>
+              <IconChevronDown
+                size={14}
+                color={sensitivityFilter !== 'Tất cả' ? adminColors.teal : adminColors.textSubtle}
+              />
+            </Pressable>
+            {openDropdown === 'sensitivity' ? (
+              <View style={styles.dropdownMenu}>
+                {SENSITIVITY_FILTERS.map(sf => {
+                  const active = sensitivityFilter === sf;
+                  return (
+                    <Pressable
+                      key={sf}
+                      onPress={() => {
+                        setSensitivityFilter(sf);
+                        setOpenDropdown(null);
+                        setPage(1);
+                      }}
+                      style={[styles.dropdownOption, active && styles.dropdownOptionActive, webPointer]}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownOptionText,
+                          active && styles.dropdownOptionTextActive,
+                        ]}
+                      >
+                        {sf}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
 
-          <Pressable onPress={resetFilters} style={webPointer}>
+          {/* Dropdown 3: Trạng thái */}
+          <View style={styles.dropdownWrap}>
+            <Pressable
+              onPress={() => setOpenDropdown(prev => (prev === 'status' ? null : 'status'))}
+              style={[
+                styles.dropdownTrigger,
+                statusFilter !== 'Tất cả' && styles.filterPillActive,
+                webPointer,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  statusFilter !== 'Tất cả' && styles.filterPillTextActive,
+                ]}
+              >
+                Trạng thái: {statusFilter}
+              </Text>
+              <IconChevronDown
+                size={14}
+                color={statusFilter !== 'Tất cả' ? adminColors.teal : adminColors.textSubtle}
+              />
+            </Pressable>
+            {openDropdown === 'status' ? (
+              <View style={styles.dropdownMenu}>
+                {STATUS_FILTERS.map(st => {
+                  const active = statusFilter === st;
+                  return (
+                    <Pressable
+                      key={st}
+                      onPress={() => {
+                        setStatusFilter(st);
+                        setOpenDropdown(null);
+                        setPage(1);
+                      }}
+                      style={[styles.dropdownOption, active && styles.dropdownOptionActive, webPointer]}
+                    >
+                      <Text
+                        style={[
+                          styles.dropdownOptionText,
+                          active && styles.dropdownOptionTextActive,
+                        ]}
+                      >
+                        {st}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+
+          <Pressable onPress={resetFilters} style={[styles.resetWrap, webPointer]}>
             <Text style={styles.resetLink}>Đặt lại bộ lọc</Text>
           </Pressable>
         </View>
@@ -584,6 +754,14 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
                     <Text style={styles.infoKey}>Độ nhạy cảm</Text>
                     <Text style={styles.infoVal}>{selectedUser.sensitivity}</Text>
                   </View>
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoKey}>Lối sống</Text>
+                    <Text style={styles.infoVal}>
+                      {selectedUser.lifestyle.length > 0
+                        ? selectedUser.lifestyle.join(' · ')
+                        : 'Chưa khai báo'}
+                    </Text>
+                  </View>
                   <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
                     <Text style={styles.infoKey}>Mục tiêu</Text>
                     <Text style={styles.infoVal}>
@@ -621,6 +799,40 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
                             ]}
                           />
                         </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {/* Nhật ký làn da gần đây preview (1:1 Figma 02b) */}
+                {(detailData?.journals || []).length > 0 ? (
+                  <View style={{ gap: 10 }}>
+                    <Text style={styles.drawerSectionTitle}>Nhật ký làn da gần đây</Text>
+                    {(detailData?.journals || []).slice(0, 2).map(j => (
+                      <View key={j.id} style={styles.journalCard}>
+                        <View style={styles.historyTop}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <Text style={styles.cellBold}>
+                              {j.entryDate || formatDateVi(j.createdAt)}
+                            </Text>
+                            <View style={styles.condBadge}>
+                              <Text style={styles.condBadgeText}>{j.skinCondition}</Text>
+                            </View>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                              <IconDrop size={12} color={adminColors.teal} />
+                              <Text style={styles.cellSub}>{j.waterIntake}L</Text>
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                              <IconMoon size={12} color={adminColors.purpleDark} />
+                              <Text style={styles.cellSub}>{j.sleepHours}h</Text>
+                            </View>
+                          </View>
+                        </View>
+                        <Text style={styles.cellRegular} numberOfLines={2}>
+                          {j.note || 'Không có ghi chú.'}
+                        </Text>
                       </View>
                     ))}
                   </View>
@@ -784,19 +996,54 @@ const styles = StyleSheet.create({
     color: adminColors.textPrimary,
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
   },
-  pillGroup: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
+  dropdownWrap: {
+    position: 'relative' as any,
+    zIndex: 30,
   },
-  filterPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+  dropdownTrigger: {
+    height: 36,
+    paddingHorizontal: 12,
     borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
     backgroundColor: adminColors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dropdownMenu: {
+    position: 'absolute' as any,
+    top: 40,
+    left: 0,
+    minWidth: 184,
+    backgroundColor: adminColors.surface,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: 5,
+    gap: 2,
+    zIndex: 60,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0 10px 28px rgba(15, 23, 42, 0.12)' } as any)
+      : {}),
+  },
+  dropdownOption: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: adminRadius.sm,
+  },
+  dropdownOptionActive: {
+    backgroundColor: adminColors.softMint,
+  },
+  dropdownOptionText: {
+    fontFamily: adminFont.family,
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: adminColors.textSecondary,
+  },
+  dropdownOptionTextActive: {
+    color: adminColors.teal,
+    fontWeight: '600',
   },
   filterPillActive: {
     backgroundColor: adminColors.softMint,
@@ -804,7 +1051,7 @@ const styles = StyleSheet.create({
   },
   filterPillText: {
     fontFamily: adminFont.family,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '500',
     color: adminColors.textSecondary,
   },
@@ -812,12 +1059,14 @@ const styles = StyleSheet.create({
     color: adminColors.teal,
     fontWeight: '600',
   },
+  resetWrap: {
+    marginLeft: 'auto' as any,
+  },
   resetLink: {
     fontFamily: adminFont.family,
     fontSize: 12.5,
     fontWeight: '600',
     color: adminColors.teal,
-    marginLeft: 'auto' as any,
   },
   tableHeader: {
     flexDirection: 'row',

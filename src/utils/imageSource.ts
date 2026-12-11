@@ -1,4 +1,15 @@
-import { ImageSourcePropType } from 'react-native';
+import { ImageSourcePropType, Platform } from 'react-native';
+
+const DEVICE_LOCAL_URI_REGEX = /^(file|content|ph|assets-library):\/\//i;
+
+export function isPortableImageUri(uri: string): boolean {
+  const trimmed = uri.trim();
+  return (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  );
+}
 
 /**
  * Safely normalizes any image input (require() number, URI string, { uri } object,
@@ -21,6 +32,10 @@ export function resolveImageSource(
     if (typeof current === 'string') {
       const trimmed = current.trim();
       if (trimmed.length > 0) {
+        // Web browsers cannot load Android/iOS device-local paths (file://, content://, ph://)
+        if (Platform.OS === 'web' && DEVICE_LOCAL_URI_REGEX.test(trimmed)) {
+          return fallback;
+        }
         return { uri: trimmed };
       }
       return fallback;

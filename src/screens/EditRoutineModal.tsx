@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
-import { spacing, borderRadius } from '../theme/spacing';
+import { spacing } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 import { RoutineStep } from '../types';
 
@@ -33,15 +33,6 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
   const currentRoutine = routines.find(r => r.type === routineType) || routines[0];
   const [steps, setSteps] = useState<RoutineStep[]>(currentRoutine.steps);
 
-  useEffect(() => {
-    if (visible) {
-      const target = routines.find(r => r.type === routineType) || routines[0];
-      setSteps(target.steps);
-      setEditingStepId(null);
-      setIsAdding(false);
-    }
-  }, [visible, routineType, routines]);
-
   // Inline quick-edit state for an existing step
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
   const [editStepName, setEditStepName] = useState<string>('');
@@ -52,6 +43,18 @@ export const EditRoutineModal: React.FC<EditRoutineModalProps> = ({
   const [newStepName, setNewStepName] = useState<string>('');
   const [newStepProd, setNewStepProd] = useState<string>('');
   const [newStepDuration, setNewStepDuration] = useState<string>('2');
+
+  const [prevSyncKey, setPrevSyncKey] = useState<string>(`${visible}_${routineType}`);
+  const syncKey = `${visible}_${routineType}`;
+  if (syncKey !== prevSyncKey) {
+    setPrevSyncKey(syncKey);
+    if (visible) {
+      const target = routines.find(r => r.type === routineType) || routines[0];
+      setSteps(target.steps);
+      setEditingStepId(null);
+      setIsAdding(false);
+    }
+  }
 
   const handleDeleteStep = (id: string) => {
     if (editingStepId === id) setEditingStepId(null);

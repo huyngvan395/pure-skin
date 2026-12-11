@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { ScanTrendChart, SkinDonutChart } from '../components/AdminCharts';
 import {
-  IconActivity,
   IconCheckCircle,
-  IconSparkles,
+  IconScan,
+  IconSettings,
   IconUsers,
 } from '../components/AdminIcons';
 import {
@@ -60,8 +60,17 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let cancelled = false;
+    fetchOverviewStats().then(res => {
+      if (cancelled) return;
+      setData(res.data);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     onRegisterExporter(() => {
@@ -181,7 +190,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
             badgeText={`${data.activeUsersPercent}%`}
             badgeTone="mint"
             subtitle={`${data.activeUsersPercent}% hoạt động 7 ngày`}
-            icon={<IconActivity size={17} color={adminColors.infoDark} />}
+            icon={<IconScan size={17} color={adminColors.infoDark} />}
             iconBg={adminColors.infoBg}
           />
           <KpiCard
@@ -199,7 +208,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
             badgeText={data.errorRatePercent > 2 ? 'Cảnh báo' : 'Ổn định'}
             badgeTone={data.errorRatePercent > 2 ? 'warning' : 'mint'}
             subtitle={`Độ trễ TB ${data.avgLatencySec}s · ${data.errorRatePercent}% lỗi`}
-            icon={<IconSparkles size={17} color={adminColors.teal} />}
+            icon={<IconSettings size={17} color={adminColors.teal} />}
             iconBg={adminColors.softMint}
           />
         </View>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -15,7 +15,7 @@ import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 
-export const JOURNAL_TAG_OPTIONS: Array<{ id: string; icon: string; desc: string }> = [
+export const JOURNAL_TAG_OPTIONS: { id: string; icon: string; desc: string }[] = [
   { id: 'Căng thẳng', icon: 'pulse-outline', desc: 'Áp lực công việc / học tập' },
   { id: 'Thiếu ngủ', icon: 'moon-outline', desc: 'Ngủ dưới 6 tiếng' },
   { id: 'Sản phẩm mới', icon: 'flask-outline', desc: 'Vừa thêm hoạt chất mới' },
@@ -42,12 +42,13 @@ export const TagJournalModal: React.FC<TagJournalModalProps> = ({
   onConfirmTags,
 }) => {
   const [selected, setSelected] = useState<string[]>(initialSelectedTags);
-
-  useEffect(() => {
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setSelected(initialSelectedTags || []);
     }
-  }, [visible, initialSelectedTags]);
+  }
 
   const toggleTag = (tag: string) => {
     setSelected(prev =>

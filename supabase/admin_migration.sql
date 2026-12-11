@@ -32,7 +32,7 @@ ALTER TABLE public.skin_scans
   ADD COLUMN IF NOT EXISTS recommended_routines JSONB;
 
 ALTER TABLE public.skin_scans
-  ADD COLUMN IF NOT EXISTS ai_model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite';
+  ADD COLUMN IF NOT EXISTS ai_model TEXT NOT NULL DEFAULT 'gpt-4o-mini';
 
 ALTER TABLE public.skin_scans
   ADD COLUMN IF NOT EXISTS ai_latency_ms INTEGER NOT NULL DEFAULT 1200;
@@ -47,11 +47,11 @@ ALTER TABLE public.skin_scans
   ADD COLUMN IF NOT EXISTS ai_error_message TEXT;
 
 -- -----------------------------------------------------------------------------
--- 2. ADMIN QUIZ OPTIONS TABLE (Screen 04: Skin Type / Concern / Sensitivity / Lifestyle)
+-- 2. ADMIN QUIZ OPTIONS TABLE (Screen 04: Skin Type / Concern / Sensitivity / Lifestyle / Goals)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.admin_quiz_options (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  group_key TEXT NOT NULL CHECK (group_key IN ('skin_type', 'main_concern', 'sensitivity', 'lifestyle')),
+  group_key TEXT NOT NULL CHECK (group_key IN ('skin_type', 'main_concern', 'sensitivity', 'lifestyle', 'goals')),
   code TEXT NOT NULL,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS public.admin_quiz_options (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (group_key, code)
 );
+
+-- Ensure existing installations also allow the 5th Quiz group ('goals')
+ALTER TABLE public.admin_quiz_options
+  DROP CONSTRAINT IF EXISTS admin_quiz_options_group_key_check;
+
+ALTER TABLE public.admin_quiz_options
+  ADD CONSTRAINT admin_quiz_options_group_key_check
+  CHECK (group_key IN ('skin_type', 'main_concern', 'sensitivity', 'lifestyle', 'goals'));
 
 -- -----------------------------------------------------------------------------
 -- 3. ADMIN SKINCARE CATALOG TABLE (Screen 04: Master Product & Routine Catalog)
@@ -86,7 +94,7 @@ CREATE TABLE IF NOT EXISTS public.admin_catalog_products (
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.admin_system_settings (
   id TEXT PRIMARY KEY DEFAULT 'default',
-  ai_model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite',
+  ai_model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
   fallback_mode TEXT NOT NULL DEFAULT 'Chỉ dùng kết quả phân tích cloud',
   daily_scan_limit INTEGER NOT NULL DEFAULT 10,
   api_timeout_sec INTEGER NOT NULL DEFAULT 15,
@@ -255,6 +263,11 @@ CREATE POLICY "Admin catalog products access"
   WITH CHECK (public.is_admin());
 
 DROP POLICY IF EXISTS "Admin system settings access" ON public.admin_system_settings;
+DROP POLICY IF EXISTS "Public read default system settings" ON public.admin_system_settings;
+CREATE POLICY "Public read default system settings"
+  ON public.admin_system_settings FOR SELECT
+  TO anon, authenticated
+  USING (id = 'default' OR public.is_admin());
 CREATE POLICY "Admin system settings access"
   ON public.admin_system_settings FOR ALL
   TO authenticated
@@ -310,13 +323,18 @@ VALUES
   ('main_concern', 'pigment', 'Thâm nám', 'Đốm nâu, tàn nhang, da sạm', 3),
   ('main_concern', 'pores', 'Lỗ chân lông to', 'Bít tắc bã nhờn', 4),
   ('main_concern', 'redness', 'Mẩn đỏ', 'Dễ ửng đỏ, lộ mao mạch', 5),
-  ('sensitivity', 'low', 'Ít nhạy cảm', 'Hiếm khi bị châm chích khi đổi mỹ phẩm', 1),
-  ('sensitivity', 'medium', 'Thỉnh thoảng', 'Hơi đỏ rát khi thời tiết thay đổi', 2),
-  ('sensitivity', 'high', 'Rất nhạy cảm', 'Dễ dị ứng, nổi mẩn với hoạt chất mạnh', 3),
-  ('lifestyle', 'sleep', 'Ngủ dưới 6 tiếng', 'Thường xuyên thức khuya', 1),
-  ('lifestyle', 'sun', 'Thường xuyên ra nắng', 'Tiếp xúc nhiều với tia cực tím', 2),
-  ('lifestyle', 'water', 'Uống ít nước', 'Dưới 1.5 lít mỗi ngày', 3),
-  ('lifestyle', 'makeup', 'Trang điểm mỗi ngày', 'Cần làm sạch sâu', 4)
+  ('sensitivity', 'high', 'Rất nhạy cảm', 'Dễ phản ứng với mỹ phẩm', 1),
+  ('sensitivity', 'medium', 'Hơi nhạy cảm', 'Thỉnh thoảng kích ứng nhẹ', 2),
+  ('sensitivity', 'normal', 'Da thường', 'Hợp với hầu hết sản phẩm', 3),
+  ('sensitivity', 'unsure', 'Không chắc', 'Cần hỗ trợ xác định', 4),
+  ('lifestyle', 'stress', 'Căng thẳng', 'Áp lực công việc, lo âu hằng ngày', 1),
+  ('lifestyle', 'sleep', 'Giấc ngủ', 'Ngủ dưới 7 tiếng hoặc giờ giấc thất thường', 2),
+  ('lifestyle', 'sun', 'Ánh nắng', 'Hoạt động ngoài trời, tiếp xúc nhiều tia UV', 3),
+  ('lifestyle', 'diet', 'Chế độ ăn', 'Đồ ngọt, cay nóng hoặc thực phẩm chế biến sẵn', 4),
+  ('goals', 'g1', 'Da sạch mụn, đều màu', 'Kiểm soát bã nhờn và thâm sau mụn', 1),
+  ('goals', 'g2', 'Cấp ẩm căng bóng Glass Skin', 'Tăng cường hàng rào giữ nước', 2),
+  ('goals', 'g3', 'Chống lão hóa & Nâng cơ', 'Làm mờ nếp nhăn và săn chắc da', 3),
+  ('goals', 'g4', 'Phục hồi da nhạy cảm', 'Làm dịu và củng cố màng bảo vệ', 4)
 ON CONFLICT (group_key, code) DO NOTHING;
 
 INSERT INTO public.admin_catalog_products (code, name, brand, category, step_type, price, ewg_score, active_ingredients, suitable_for, is_active)
@@ -336,3 +354,6 @@ ON CONFLICT (code) DO NOTHING;
 INSERT INTO public.admin_audit_logs (actor_name, action_text, target_type)
 SELECT 'Huy Nguyễn', 'Khởi tạo cấu hình vận hành PureSkin Admin Console', 'system'
 WHERE NOT EXISTS (SELECT 1 FROM public.admin_audit_logs);
+
+-- Reload PostgREST schema cache immediately
+NOTIFY pgrst, 'reload schema';

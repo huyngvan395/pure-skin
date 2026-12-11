@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +18,7 @@ import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 import { ShelfAiAnalysisResult } from '../types';
 import { analyzeShelfWithAI } from '../services/aiService';
+import { getOpenAiModel } from '../services/supabase';
 
 interface AiAnalyzeShelfModalProps {
   visible: boolean;
@@ -55,11 +55,25 @@ export const AiAnalyzeShelfModal: React.FC<AiAnalyzeShelfModalProps> = ({
     }
   }, [shelfProducts, user]);
 
+  const autoRanRef = useRef(false);
+
   useEffect(() => {
-    if (visible && shelfProducts.length > 0 && !result && !loading) {
-      runAnalysis();
+    if (!visible) {
+      autoRanRef.current = false;
+      return;
     }
-  }, [visible, shelfProducts.length]);
+    if (shelfProducts.length === 0 || result || loading || autoRanRef.current) return;
+    autoRanRef.current = true;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        void runAnalysis();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, shelfProducts.length, result, loading, runAnalysis]);
 
   const badgeFor = (status: 'safe' | 'caution' | 'conflict') => {
     if (status === 'conflict') {
@@ -91,7 +105,7 @@ export const AiAnalyzeShelfModal: React.FC<AiAnalyzeShelfModalProps> = ({
       <ScreenContainer edges={['top', 'bottom']} backgroundColor={colors.background.white}>
         <Header
           title="Phân tích AI toàn bộ kệ"
-          subtitle={`${shelfProducts.length} sản phẩm · gemini-3.5-flash-lite`}
+          subtitle={`${shelfProducts.length} sản phẩm · OpenAI ${getOpenAiModel()}`}
           onBack={onClose}
         />
 

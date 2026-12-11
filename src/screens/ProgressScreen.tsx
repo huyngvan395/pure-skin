@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Dimensions,
+  Platform,
 } from 'react-native';
 import Svg, { Path, Defs, LinearGradient as SvgGradient, Stop, Circle, Line } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,7 +25,10 @@ import { ComparePhotosModal } from './ComparePhotosModal';
 import { DetailedChartsModal } from './DetailedChartsModal';
 import { AiInsightModal } from './AiInsightModal';
 
-const { width } = Dimensions.get('window');
+const width =
+  Platform.OS === 'web'
+    ? Math.min(Dimensions.get('window').width, 412)
+    : Dimensions.get('window').width;
 const CHART_WIDTH = Math.max(200, width - 48 - 32 - 30);
 const CHART_HEIGHT = 160;
 const CHART_PAD_X = 14;

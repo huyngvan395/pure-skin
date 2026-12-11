@@ -33,7 +33,6 @@ export const ChatScreenModal: React.FC = () => {
     sendChatMessage,
     clearChatHistory,
     isAiTyping,
-    isGeminiReady,
     setCurrentScreen,
     isVoiceActive,
     setIsVoiceActive,
@@ -407,7 +406,12 @@ export const ChatScreenModal: React.FC = () => {
                             onPress={() => handleQuickPrompt(opt)}
                           >
                             <Text style={styles.quickPromptText}>{opt}</Text>
-                            <Ionicons name="arrow-forward" size={11} color={colors.primaryDark} />
+                            <Ionicons
+                              name="arrow-forward"
+                              size={13}
+                              color={colors.primaryDark}
+                              style={styles.quickPromptArrow}
+                            />
                           </TouchableOpacity>
                         ))}
                       </View>
@@ -518,7 +522,7 @@ export const ChatScreenModal: React.FC = () => {
                 }
               >
                 <Text style={styles.voiceChipText}>
-                  "Tôi cần tên các sản phẩm thực tế để tôi có thể mua"
+                  {'"Tôi cần tên các sản phẩm thực tế để tôi có thể mua"'}
                 </Text>
               </TouchableOpacity>
 
@@ -529,7 +533,7 @@ export const ChatScreenModal: React.FC = () => {
                 }
               >
                 <Text style={styles.voiceChipText}>
-                  "Cách xử lý mụn ẩn và lỗ chân lông to hiệu quả?"
+                  {'"Cách xử lý mụn ẩn và lỗ chân lông to hiệu quả?"'}
                 </Text>
               </TouchableOpacity>
 
@@ -540,7 +544,7 @@ export const ChatScreenModal: React.FC = () => {
                 }
               >
                 <Text style={styles.voiceChipText}>
-                  "Lịch kết hợp BHA và Retinol trong tuần không bị bong tróc?"
+                  {'"Lịch kết hợp BHA và Retinol trong tuần không bị bong tróc?"'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -861,24 +865,32 @@ const styles = StyleSheet.create({
   optionsWrapper: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: 8,
     marginTop: spacing.md,
+    width: '100%',
   },
   quickPromptPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'space-between',
+    gap: 8,
+    maxWidth: '100%',
     backgroundColor: colors.background.white,
     borderWidth: 1,
     borderColor: colors.primary,
-    borderRadius: borderRadius.full,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   quickPromptText: {
-    fontSize: 11,
+    flexShrink: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
     fontFamily: typography.fontFamily.medium,
     color: colors.primaryDark,
+  },
+  quickPromptArrow: {
+    flexShrink: 0,
   },
   timestampText: {
     fontSize: 9,

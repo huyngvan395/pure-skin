@@ -2,7 +2,7 @@ export type AdminRoute = 'overview' | 'users' | 'ai_monitoring' | 'content' | 's
 
 export type AccountStatus = 'Hoạt động' | 'Tạm khóa' | 'Chưa kích hoạt';
 export type AiLogStatus = 'Thành công' | 'Đang xử lý' | 'Cảnh báo' | 'Lỗi AI';
-export type QuizGroupKey = 'skin_type' | 'main_concern' | 'sensitivity' | 'lifestyle';
+export type QuizGroupKey = 'skin_type' | 'main_concern' | 'sensitivity' | 'lifestyle' | 'goals';
 export type CatalogCategory = 'skincare' | 'sunscreen' | 'makeup';
 export type AdminRole = 'Admin' | 'Content Ops' | 'System Ops';
 
@@ -119,7 +119,7 @@ export interface AiMonitoringPayload {
   errorCount: number;
   warningOrErrorCount: number;
   warningCount: number;
-  hourlyBuckets: Array<{ hourLabel: string; count: number; avgLatencySec: number }>;
+  hourlyBuckets: { hourLabel: string; count: number; avgLatencySec: number }[];
   sevenMetricAverages: {
     hydration: number;
     pigmentation: number;

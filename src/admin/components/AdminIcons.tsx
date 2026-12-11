@@ -575,3 +575,68 @@ export const IconMoon: React.FC<IconProps> = ({
     />
   </Svg>
 );
+
+export const IconScan: React.FC<IconProps> = ({
+  size = 18,
+  color = 'currentColor',
+  strokeWidth = 1.9,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <Circle cx="12" cy="12" r="3" stroke={color} strokeWidth={strokeWidth} />
+  </Svg>
+);
+
+export const IconList: React.FC<IconProps> = ({
+  size = 18,
+  color = 'currentColor',
+  strokeWidth = 1.9,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="8" y1="6" x2="21" y2="6" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Line x1="8" y1="12" x2="21" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Line x1="8" y1="18" x2="21" y2="18" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" />
+    <Circle cx="4" cy="6" r="1" fill={color} />
+    <Circle cx="4" cy="12" r="1" fill={color} />
+    <Circle cx="4" cy="18" r="1" fill={color} />
+  </Svg>
+);
+
+export const IconClock: React.FC<IconProps> = ({
+  size = 17,
+  color = 'currentColor',
+  strokeWidth = 1.9,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="9.5" stroke={color} strokeWidth={strokeWidth} />
+    <Polyline
+      points="12 7 12 12 15.5 14"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+export const IconChevronDown: React.FC<IconProps> = ({
+  size = 14,
+  color = 'currentColor',
+  strokeWidth = 2,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Polyline
+      points="6 9 12 15 18 9"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);

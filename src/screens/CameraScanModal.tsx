@@ -26,15 +26,21 @@ import {
   sanitizeBase64Image,
 } from '../services/aiService';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCREEN_WIDTH =
+  Platform.OS === 'web'
+    ? Math.min(Dimensions.get('window').width, 412)
+    : Dimensions.get('window').width;
 const MAX_CAPTURE_EDGE = 1440; // Sweet spot 1280-1536px to preserve pores/blemish detail without timeout
 const JPEG_QUALITY = 0.92;
+const THUMBNAIL_MAX_EDGE = 480; // Compact cross-platform data URI (~25-40KB) persisted to Supabase & AsyncStorage
+const THUMBNAIL_JPEG_QUALITY = 0.78;
 
 type CameraFacing = 'front' | 'back';
 type ScanStage = 'capture' | 'preview' | 'analyzing' | 'error';
 
 interface CapturedFacePhoto {
   uri: string;
+  storedUri: string;
   base64: string;
   mimeType: string;
   width?: number;
@@ -90,7 +96,7 @@ const resizeImageOnWeb = (
   });
 
 export const CameraScanModal: React.FC = () => {
-  const { setCurrentScreen, saveNewScan, user } = useApp();
+  const { setCurrentScreen, saveNewScan, user, scanHistory, systemSettings } = useApp();
 
   const [stage, setStage] = useState<ScanStage>('capture');
   const [cameraFacing, setCameraFacing] = useState<CameraFacing>('front');
@@ -107,14 +113,7 @@ export const CameraScanModal: React.FC = () => {
   const [isWebCameraActive, setIsWebCameraActive] = useState<boolean>(false);
   const [webCameraError, setWebCameraError] = useState<string | null>(null);
 
-  const scanLineAnim = useRef(new Animated.Value(0)).current;
-
-  // Reset transient state cleanly on mount
-  useEffect(() => {
-    setStage('capture');
-    setCapturedPhoto(null);
-    setErrorState(null);
-  }, []);
+  const [scanLineAnim] = useState(() => new Animated.Value(0));
 
   // Animated laser beam during analyzing stage
   useEffect(() => {
@@ -152,20 +151,27 @@ export const CameraScanModal: React.FC = () => {
     setIsWebCameraActive(false);
   }, []);
 
-  const startWebCamera = useCallback(
-    async (facing: CameraFacing) => {
-      if (Platform.OS !== 'web') return;
-      stopWebCamera();
-      try {
-        if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: facing === 'back' ? 'environment' : 'user',
-              width: { ideal: MAX_CAPTURE_EDGE },
-              height: { ideal: MAX_CAPTURE_EDGE },
-            },
-            audio: false,
-          });
+  useEffect(() => {
+    if (Platform.OS !== 'web' || stage !== 'capture') {
+      return;
+    }
+
+    let cancelled = false;
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      navigator.mediaDevices
+        .getUserMedia({
+          video: {
+            facingMode: cameraFacing === 'back' ? 'environment' : 'user',
+            width: { ideal: MAX_CAPTURE_EDGE },
+            height: { ideal: MAX_CAPTURE_EDGE },
+          },
+          audio: false,
+        })
+        .then(stream => {
+          if (cancelled) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+          }
           streamRef.current = stream;
           setIsWebCameraActive(true);
           setWebCameraError(null);
@@ -175,28 +181,30 @@ export const CameraScanModal: React.FC = () => {
               videoRef.current.play?.().catch(() => {});
             }
           }, 80);
-        } else {
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setIsWebCameraActive(false);
+            setWebCameraError(
+              'Chưa cấp quyền Camera trên trình duyệt. Bạn có thể cấp quyền hoặc tải ảnh khuôn mặt trực tiếp.'
+            );
+          }
+        });
+    } else {
+      Promise.resolve().then(() => {
+        if (!cancelled) {
           setWebCameraError(
             'Trình duyệt không hỗ trợ webcam trực tiếp. Hãy chọn "Tải ảnh rõ nét từ máy".'
           );
         }
-      } catch {
-        setWebCameraError(
-          'Chưa cấp quyền Camera trên trình duyệt. Bạn có thể cấp quyền hoặc tải ảnh khuôn mặt trực tiếp.'
-        );
-      }
-    },
-    [stopWebCamera]
-  );
-
-  useEffect(() => {
-    if (Platform.OS === 'web' && stage === 'capture') {
-      startWebCamera(cameraFacing);
+      });
     }
+
     return () => {
+      cancelled = true;
       stopWebCamera();
     };
-  }, [cameraFacing, stage, startWebCamera, stopWebCamera]);
+  }, [cameraFacing, stage, stopWebCamera]);
 
   const handleToggleCameraFacing = () => {
     setCameraFacing(prev => (prev === 'front' ? 'back' : 'front'));
@@ -220,6 +228,39 @@ export const CameraScanModal: React.FC = () => {
       const needsResizeOrConvert =
         longEdge > MAX_CAPTURE_EDGE || !asset.base64 || !isStandardWebMime;
 
+      const buildNativeThumbnailDataUri = async (
+        sourceUri: string,
+        srcW: number,
+        srcH: number,
+        fallbackBase64: string,
+        fallbackMime: string
+      ): Promise<string> => {
+        try {
+          const thumbCtx = ImageManipulator.manipulate(sourceUri);
+          const maxDim = Math.max(srcW, srcH);
+          if (maxDim > THUMBNAIL_MAX_EDGE) {
+            if (srcW >= srcH) {
+              thumbCtx.resize({ width: THUMBNAIL_MAX_EDGE });
+            } else {
+              thumbCtx.resize({ height: THUMBNAIL_MAX_EDGE });
+            }
+          }
+          const thumbRendered = await thumbCtx.renderAsync();
+          const thumbSaved = await thumbRendered.saveAsync({
+            format: SaveFormat.JPEG,
+            compress: THUMBNAIL_JPEG_QUALITY,
+            base64: true,
+          });
+          const { cleanBase64: cleanThumb } = sanitizeBase64Image(thumbSaved.base64);
+          if (cleanThumb) {
+            return `data:image/jpeg;base64,${cleanThumb}`;
+          }
+        } catch {
+          // Fall back to existing base64 payload below
+        }
+        return fallbackBase64 ? `data:${fallbackMime};base64,${fallbackBase64}` : sourceUri;
+      };
+
       if (needsResizeOrConvert) {
         const context = ImageManipulator.manipulate(asset.uri);
         if (longEdge > MAX_CAPTURE_EDGE) {
@@ -236,8 +277,16 @@ export const CameraScanModal: React.FC = () => {
           base64: true,
         });
         const { cleanBase64, approxBytes } = sanitizeBase64Image(saved.base64);
+        const storedUri = await buildNativeThumbnailDataUri(
+          saved.uri,
+          saved.width || origW,
+          saved.height || origH,
+          cleanBase64,
+          'image/jpeg'
+        );
         return {
           uri: saved.uri,
+          storedUri,
           base64: cleanBase64,
           mimeType: 'image/jpeg',
           width: saved.width,
@@ -248,10 +297,19 @@ export const CameraScanModal: React.FC = () => {
       }
 
       const { cleanBase64, approxBytes } = sanitizeBase64Image(asset.base64 || undefined);
+      const finalMime = mimeRaw === 'image/jpg' ? 'image/jpeg' : mimeRaw;
+      const storedUri = await buildNativeThumbnailDataUri(
+        asset.uri,
+        origW,
+        origH,
+        cleanBase64,
+        finalMime
+      );
       return {
         uri: asset.uri,
+        storedUri,
         base64: cleanBase64,
-        mimeType: mimeRaw === 'image/jpg' ? 'image/jpeg' : mimeRaw,
+        mimeType: finalMime,
         width: origW || undefined,
         height: origH || undefined,
         sizeKB: Math.round(approxBytes / 1024),
@@ -264,9 +322,11 @@ export const CameraScanModal: React.FC = () => {
       asset.uri ||
       (asset.base64 ? `data:${mimeRaw};base64,${sanitizeBase64Image(asset.base64).cleanBase64}` : '');
     const resized = await resizeImageOnWeb(src, MAX_CAPTURE_EDGE, JPEG_QUALITY);
+    const thumb = await resizeImageOnWeb(resized.uri, THUMBNAIL_MAX_EDGE, THUMBNAIL_JPEG_QUALITY);
     const { cleanBase64, approxBytes } = sanitizeBase64Image(resized.base64);
     return {
       uri: resized.uri,
+      storedUri: thumb.uri,
       base64: cleanBase64,
       mimeType: 'image/jpeg',
       width: resized.width,
@@ -322,8 +382,25 @@ export const CameraScanModal: React.FC = () => {
       const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
       const { cleanBase64, approxBytes } = sanitizeBase64Image(dataUrl);
 
+      // Build compact persistent thumbnail (~25-40KB) for Supabase & AsyncStorage
+      const thumbScale = Math.min(1, THUMBNAIL_MAX_EDGE / Math.max(targetW, targetH, 1));
+      const thumbW = Math.max(1, Math.round(targetW * thumbScale));
+      const thumbH = Math.max(1, Math.round(targetH * thumbScale));
+      const thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = thumbW;
+      thumbCanvas.height = thumbH;
+      const thumbCtx = thumbCanvas.getContext('2d');
+      let storedUri = dataUrl;
+      if (thumbCtx) {
+        thumbCtx.imageSmoothingEnabled = true;
+        thumbCtx.imageSmoothingQuality = 'high';
+        thumbCtx.drawImage(canvas, 0, 0, thumbW, thumbH);
+        storedUri = thumbCanvas.toDataURL('image/jpeg', THUMBNAIL_JPEG_QUALITY);
+      }
+
       enterPreviewWithPhoto({
         uri: dataUrl,
+        storedUri,
         base64: cleanBase64,
         mimeType: 'image/jpeg',
         width: targetW,
@@ -446,6 +523,26 @@ export const CameraScanModal: React.FC = () => {
   const handleStartAnalysis = async () => {
     if (!capturedPhoto) return;
 
+    // Respect Admin System Settings daily scan quota if configured
+    if (systemSettings.dailyScanLimit > 0) {
+      const todayVi = new Date().toLocaleDateString('vi-VN', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+      const scansToday = scanHistory.filter(s => s.date === todayVi).length;
+      if (scansToday >= systemSettings.dailyScanLimit) {
+        setErrorState({
+          title: 'Đã đạt hạn mức quét hôm nay',
+          message: `Hệ thống đang giới hạn tối đa ${systemSettings.dailyScanLimit} lượt quét khuôn mặt mỗi ngày. Bạn đã dùng hết hạn mức hôm nay — vui lòng thử lại vào ngày mai.`,
+          retryable: false,
+          isFaceRejection: false,
+        });
+        setStage('error');
+        return;
+      }
+    }
+
     // Clear previous error & start fresh AI vision analysis
     setErrorState(null);
     setStage('analyzing');
@@ -457,7 +554,7 @@ export const CameraScanModal: React.FC = () => {
 
     try {
       const result = await analyzeFaceWithAI({
-        imageUri: capturedPhoto.uri,
+        imageUri: capturedPhoto.storedUri || capturedPhoto.uri,
         base64Image: capturedPhoto.base64,
         mimeType: capturedPhoto.mimeType,
         userProfile: user,

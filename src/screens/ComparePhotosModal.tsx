@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Dimensions,
   Image,
@@ -51,7 +51,6 @@ export const ComparePhotosModal: React.FC<ComparePhotosModalProps> = ({
   const [viewMode, setViewMode] = useState<'slider' | 'sideBySide'>('slider');
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [stageWidth, setStageWidth] = useState<number>(STAGE_W - 28);
-  const stageWidthRef = useRef<number>(STAGE_W - 28);
 
   const panResponder = useMemo(
     () =>
@@ -60,16 +59,16 @@ export const ComparePhotosModal: React.FC<ComparePhotosModalProps> = ({
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: evt => {
           const x = evt.nativeEvent.locationX;
-          const pct = Math.max(8, Math.min(92, Math.round((x / Math.max(1, stageWidthRef.current)) * 100)));
+          const pct = Math.max(8, Math.min(92, Math.round((x / Math.max(1, stageWidth)) * 100)));
           setSplitPercent(pct);
         },
         onPanResponderMove: evt => {
           const x = evt.nativeEvent.locationX;
-          const pct = Math.max(8, Math.min(92, Math.round((x / Math.max(1, stageWidthRef.current)) * 100)));
+          const pct = Math.max(8, Math.min(92, Math.round((x / Math.max(1, stageWidth)) * 100)));
           setSplitPercent(pct);
         },
       }),
-    []
+    [stageWidth]
   );
 
   const milestones = useMemo<PhotoMilestone[]>(() => {
@@ -248,7 +247,6 @@ export const ComparePhotosModal: React.FC<ComparePhotosModalProps> = ({
                     onLayout={e => {
                       const w = e.nativeEvent.layout.width;
                       if (w > 0) {
-                        stageWidthRef.current = w;
                         setStageWidth(w);
                       }
                     }}

@@ -21,18 +21,20 @@ import { Button } from '../components/common/Button';
 import { useApp } from '../store/AppContext';
 import { resolveImageSource } from '../utils/imageSource';
 import { SettingsModal } from './SettingsModal';
+import { SavedContentModal } from './SavedContentModal';
 
 const DEFAULT_AVATAR = require('../assets/images/avatar_user.png');
 
 const SKIN_TYPES = ['Da dầu', 'Da khô', 'Da hỗn hợp', 'Da nhạy cảm', 'Da thường'];
 const CONCERN_OPTIONS = ['Mụn', 'Nếp nhăn', 'Mẩn đỏ', 'Thâm nám', 'Khô da', 'Lỗ chân lông to'];
 const GENDER_OPTIONS = ['Nam', 'Nữ', 'Khác'];
-const SENSITIVITY_OPTIONS: Array<'Thấp' | 'Trung bình' | 'Cao'> = ['Thấp', 'Trung bình', 'Cao'];
+const SENSITIVITY_OPTIONS: ('Thấp' | 'Trung bình' | 'Cao')[] = ['Thấp', 'Trung bình', 'Cao'];
 
 export const ProfileScreen: React.FC = () => {
-  const { user, updateUser, setCurrentScreen } = useApp();
+  const { user, updateUser, setCurrentScreen, bookmarkedArticleIds, bookmarkedIngredientIds } = useApp();
 
   const [showSettings, setShowSettings] = useState(false);
+  const [showSavedContent, setShowSavedContent] = useState(false);
   const [showEditPersonal, setShowEditPersonal] = useState(false);
   const [showEditSkin, setShowEditSkin] = useState(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
@@ -249,6 +251,26 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </Card>
 
+        {/* Card 3: Nội dung đã lưu (Bookmarks Shortcut) */}
+        <Card style={styles.savedShortcutCard}>
+          <TouchableOpacity
+            style={styles.savedShortcutRow}
+            onPress={() => setShowSavedContent(true)}
+            activeOpacity={0.78}
+          >
+            <View style={[styles.rowIconBox, { backgroundColor: '#E6FDF8' }]}>
+              <Ionicons name="bookmark-outline" size={18} color={colors.teal} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.savedShortcutTitle}>Nội dung đã lưu</Text>
+              <Text style={styles.savedShortcutSub}>
+                {bookmarkedArticleIds.length} bài viết · {bookmarkedIngredientIds.length} hoạt chất
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.text.light} />
+          </TouchableOpacity>
+        </Card>
+
         {/* 2 Primary Bottom Buttons (Synced 100% with Figma 37:4010) */}
         <View style={styles.bottomCtaGroup}>
           <TouchableOpacity
@@ -431,6 +453,12 @@ export const ProfileScreen: React.FC = () => {
 
       {/* Full Screen 3: Settings Hub (Figma 37:4259, 37:4312, 37:4385) */}
       <SettingsModal visible={showSettings} onClose={() => setShowSettings(false)} />
+
+      {/* Full Screen 4: Saved Bookmarks (Articles & Ingredients) */}
+      <SavedContentModal
+        visible={showSavedContent}
+        onClose={() => setShowSavedContent(false)}
+      />
     </ScreenContainer>
   );
 };
@@ -595,6 +623,27 @@ const styles = StyleSheet.create({
   bottomCtaGroup: {
     gap: 10,
     marginTop: 6,
+  },
+  savedShortcutCard: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 14,
+  },
+  savedShortcutRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  savedShortcutTitle: {
+    fontSize: 15,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+  },
+  savedShortcutSub: {
+    fontSize: 12.5,
+    color: colors.text.subtle,
+    marginTop: 2,
   },
   mintSolidBtn: {
     height: 50,

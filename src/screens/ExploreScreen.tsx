@@ -20,11 +20,19 @@ import { useApp } from '../store/AppContext';
 import { IngredientLibraryModal } from './IngredientLibraryModal';
 import { ProductShelfModal } from './ProductShelfModal';
 import { ProductDetailModal } from './ProductDetailModal';
+import { SavedContentModal } from './SavedContentModal';
 import { resolveImageSource } from '../utils/imageSource';
 import { ProductItem } from '../types';
 
 export const ExploreScreen: React.FC = () => {
-  const { articles, setSelectedArticle, shelfProducts, catalogProducts } = useApp();
+  const {
+    articles,
+    setSelectedArticle,
+    shelfProducts,
+    catalogProducts,
+    bookmarkedArticleIds,
+    bookmarkedIngredientIds,
+  } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('Tất cả');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -32,7 +40,9 @@ export const ExploreScreen: React.FC = () => {
   const [showIngredientLibrary, setShowIngredientLibrary] = useState<boolean>(false);
   const [libraryInitialTab, setLibraryInitialTab] = useState<'scanner' | 'dictionary'>('scanner');
   const [showShelf, setShowShelf] = useState<boolean>(false);
+  const [showSavedContent, setShowSavedContent] = useState<boolean>(false);
   const [selectedCatalogProduct, setSelectedCatalogProduct] = useState<ProductItem | null>(null);
+  const totalSavedCount = bookmarkedArticleIds.length + bookmarkedIngredientIds.length;
 
   const categories = ['Tất cả', 'Chăm sóc da', 'Chu trình', 'Thành phần', 'Sản phẩm'];
 
@@ -49,7 +59,20 @@ export const ExploreScreen: React.FC = () => {
     <ScreenContainer edges={['top']} backgroundColor={colors.background.white}>
       {/* Header with Search */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Khám phá</Text>
+        <View style={styles.headerTopRow}>
+          <Text style={styles.headerTitle}>Khám phá</Text>
+          <TouchableOpacity
+            style={styles.savedHeaderBtn}
+            onPress={() => setShowSavedContent(true)}
+            activeOpacity={0.8}
+            accessibilityLabel="Nội dung đã lưu"
+          >
+            <Ionicons name="bookmark-outline" size={18} color={colors.teal} />
+            <Text style={styles.savedHeaderBtnText}>
+              Đã lưu{totalSavedCount > 0 ? ` (${totalSavedCount})` : ''}
+            </Text>
+          </TouchableOpacity>
+        </View>
         <View style={styles.searchBar}>
           <Ionicons name="search-outline" size={18} color={colors.text.light} style={{ marginRight: 8 }} />
           <TextInput 
@@ -331,6 +354,15 @@ export const ExploreScreen: React.FC = () => {
         product={selectedCatalogProduct}
         onClose={() => setSelectedCatalogProduct(null)}
       />
+
+      <SavedContentModal
+        visible={showSavedContent}
+        onClose={() => setShowSavedContent(false)}
+        onOpenIngredientLibrary={() => {
+          setLibraryInitialTab('dictionary');
+          setShowIngredientLibrary(true);
+        }}
+      />
     </ScreenContainer>
   );
 };
@@ -342,12 +374,33 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     backgroundColor: colors.background.white,
   },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.xs,
+  },
   headerTitle: {
     fontSize: typography.size.xl,
     fontFamily: typography.fontFamily.bold,
     fontWeight: typography.weight.bold,
     color: colors.text.secondary,
-    marginBottom: spacing.xs,
+  },
+  savedHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#EFFCF8',
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: borderRadius.full,
+  },
+  savedHeaderBtnText: {
+    fontSize: 12,
+    fontFamily: typography.fontFamily.semibold,
+    color: colors.teal,
   },
   searchBar: {
     flexDirection: 'row',

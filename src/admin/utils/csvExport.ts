@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 export function exportToCsv(
   filename: string,
   headers: string[],
-  rows: Array<Array<string | number | null | undefined>>
+  rows: (string | number | null | undefined)[][]
 ): boolean {
   if (Platform.OS !== 'web' || typeof document === 'undefined') {
     return false;

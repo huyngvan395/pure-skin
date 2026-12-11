@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   ScrollView,
   TextInput,
   ActivityIndicator,
-  Image,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,6 +16,7 @@ import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
 import { ProductImage } from '../components/common/ProductImage';
 import { ProductDetailModal } from './ProductDetailModal';
+import { ScanIngredientCameraModal } from './ScanIngredientCameraModal';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
@@ -36,12 +36,19 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
   onClose,
   initialTab = 'scanner',
 }) => {
-  const { ingredients, user, addProductToShelf, catalogProducts, shelfProducts } = useApp();
+  const {
+    ingredients,
+    user,
+    addProductToShelf,
+    catalogProducts,
+    shelfProducts,
+    bookmarkedIngredientIds,
+    toggleIngredientBookmark,
+  } = useApp();
   const [activeTab, setActiveTab] = useState<'scanner' | 'dictionary'>(initialTab);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedLetter, setSelectedLetter] = useState<string>('Tất cả');
   const [selectedIngredient, setSelectedIngredient] = useState<Ingredient | null>(null);
-  const [bookmarkedIngredientIds, setBookmarkedIngredientIds] = useState<string[]>([]);
   const [showMatchingProducts, setShowMatchingProducts] = useState<boolean>(false);
   const [selectedMatchedProduct, setSelectedMatchedProduct] = useState<ProductItem | null>(null);
 
@@ -54,47 +61,62 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
   const [inciResult, setInciResult] = useState<ProductIngredientScanResult | null>(null);
   const [inciResultFilter, setInciResultFilter] = useState<'all' | 'safe' | 'caution'>('all');
   const [savedToShelfToast, setSavedToShelfToast] = useState<boolean>(false);
+  const [showCameraScanner, setShowCameraScanner] = useState<boolean>(false);
 
-  useEffect(() => {
+  const [prevVisible, setPrevVisible] = useState<boolean>(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setActiveTab(initialTab);
     }
-  }, [visible, initialTab]);
+  }
+
+  const handleAnalyzeInci = useCallback(
+    async (
+      customName?: string,
+      customBrand?: string,
+      customInci?: string,
+      base64Img?: string,
+      imgUri?: string
+    ) => {
+      setIsAnalyzingInci(true);
+      setSavedToShelfToast(false);
+      try {
+        const result = await analyzeProductIngredientsWithAI({
+          productName: customName ?? scanProdName,
+          brand: customBrand ?? scanBrand,
+          rawInciText: customInci ?? rawInciInput,
+          base64Image: base64Img,
+          imageUri: imgUri,
+          userProfile: user,
+        });
+        setInciResult(result);
+      } finally {
+        setIsAnalyzingInci(false);
+      }
+    },
+    [scanProdName, scanBrand, rawInciInput, user]
+  );
 
   // Run initial product scan on first load so the user immediately sees a complete example
   useEffect(() => {
-    if (visible && !inciResult && catalogProducts[0]) {
-      handleAnalyzeInci(
-        catalogProducts[0].name,
-        catalogProducts[0].brand,
-        catalogProducts[0].inciList || ''
-      );
-    }
-  }, [visible]);
-
-  const handleAnalyzeInci = async (
-    customName?: string,
-    customBrand?: string,
-    customInci?: string,
-    base64Img?: string,
-    imgUri?: string
-  ) => {
-    setIsAnalyzingInci(true);
-    setSavedToShelfToast(false);
-    try {
-      const result = await analyzeProductIngredientsWithAI({
-        productName: customName ?? scanProdName,
-        brand: customBrand ?? scanBrand,
-        rawInciText: customInci ?? rawInciInput,
-        base64Image: base64Img,
-        imageUri: imgUri,
-        userProfile: user,
-      });
-      setInciResult(result);
-    } finally {
-      setIsAnalyzingInci(false);
-    }
-  };
+    if (!visible || inciResult || !catalogProducts[0]) return;
+    let active = true;
+    const firstProd = catalogProducts[0];
+    analyzeProductIngredientsWithAI({
+      productName: firstProd.name,
+      brand: firstProd.brand,
+      rawInciText: firstProd.inciList || '',
+      userProfile: user,
+    })
+      .then(result => {
+        if (active) setInciResult(result);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [visible, inciResult, catalogProducts, user]);
 
   const handleSelectSampleProduct = (prod: ProductItem) => {
     setScanProdName(prod.name);
@@ -104,33 +126,26 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
     handleAnalyzeInci(prod.name, prod.brand, prod.inciList || '', undefined, prod.image);
   };
 
-  const handleCameraScanLabel = async () => {
-    try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) {
-        return;
-      }
-      const res = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        quality: 0.85,
-        base64: true,
-      });
-      if (!res.canceled && res.assets && res.assets.length > 0) {
-        const asset = res.assets[0];
-        setCapturedLabelImage(asset.uri);
-        const labelTitle = scanProdName.trim() || 'Sản phẩm quét từ Camera';
-        await handleAnalyzeInci(
-          labelTitle,
-          scanBrand || 'Quét nhãn thực tế',
-          rawInciInput,
-          asset.base64 || undefined,
-          asset.uri
-        );
-      }
-    } catch {
-      // Fallback
-    }
+  const handleCameraScanLabel = () => {
+    setShowCameraScanner(true);
+  };
+
+  const handleLabelCaptureComplete = async (payload: {
+    uri: string;
+    base64?: string;
+    source: 'camera' | 'gallery';
+  }) => {
+    setCapturedLabelImage(payload.uri);
+    const labelTitle =
+      scanProdName.trim() ||
+      (payload.source === 'camera' ? 'Sản phẩm quét từ Camera' : 'Sản phẩm tải từ Thư viện');
+    await handleAnalyzeInci(
+      labelTitle,
+      scanBrand || 'Quét nhãn thực tế',
+      rawInciInput,
+      payload.base64,
+      payload.uri
+    );
   };
 
   const handleGalleryScanLabel = async () => {
@@ -208,12 +223,6 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
       default:
         return { label: 'Tiêu chuẩn (EWG 1-3)', bg: '#E6FDF8', text: '#0D9488' };
     }
-  };
-
-  const toggleIngredientBookmark = (id: string) => {
-    setBookmarkedIngredientIds(prev =>
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
-    );
   };
 
   const getIngredientDetailMeta = (ing: Ingredient) => {
@@ -796,7 +805,7 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
                         Máy quét Bảng thành phần Mỹ phẩm (INCI)
                       </Text>
                       <Text style={styles.scannerHeroSub}>
-                        Chụp ảnh bao bì sản phẩm hoặc chọn sản phẩm thực tế để AI kiểm tra độ an toàn EWG & mức độ hợp với "{user.skinType}".
+                        Chụp ảnh bao bì sản phẩm hoặc chọn sản phẩm thực tế để AI kiểm tra độ an toàn EWG &amp; mức độ hợp với &ldquo;{user.skinType}&rdquo;.
                       </Text>
                     </View>
                   </View>
@@ -1203,6 +1212,13 @@ export const IngredientLibraryModal: React.FC<IngredientLibraryModalProps> = ({
           visible={Boolean(selectedMatchedProduct)}
           product={selectedMatchedProduct}
           onClose={() => setSelectedMatchedProduct(null)}
+        />
+
+        <ScanIngredientCameraModal
+          visible={showCameraScanner}
+          isAnalyzing={isAnalyzingInci}
+          onClose={() => setShowCameraScanner(false)}
+          onCaptureComplete={handleLabelCaptureComplete}
         />
       </ScreenContainer>
     </Modal>

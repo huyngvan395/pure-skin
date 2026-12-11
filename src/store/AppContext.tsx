@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, ReactNode } from 'react';
 import {
   UserProfile,
   RoutinePlan,
@@ -14,6 +14,8 @@ import {
   JournalRecord,
   RoutineComplianceLog,
   ChatSessionSummary,
+  RemoteQuizOption,
+  RemoteSystemSettings,
 } from '../types';
 import {
   INITIAL_ROUTINES,
@@ -25,6 +27,8 @@ import {
 import {
   loadStoredCredentials,
   getSupabase,
+  getOpenAiModel,
+  applyRemoteAiModelOverride,
   isSupabaseConfigured,
   isGeminiConfigured,
 } from '../services/supabase';
@@ -100,12 +104,18 @@ interface AppContextType {
   setSelectedArticle: (article: Article | null) => void;
   bookmarkedArticleIds: string[];
   toggleBookmark: (articleId: string) => void;
+  bookmarkedIngredientIds: string[];
+  toggleIngredientBookmark: (ingredientId: string) => void;
+  exportUserDataJson: () => string;
+  deleteAccountAndData: () => Promise<void>;
 
-  // Ingredients, Live Admin Catalog & Shelf
+  // Ingredients, Live Admin Catalog, Quiz & System Settings
   ingredients: Ingredient[];
   selectedIngredient: Ingredient | null;
   setSelectedIngredient: (ingredient: Ingredient | null) => void;
   catalogProducts: ProductItem[];
+  quizOptions: RemoteQuizOption[];
+  systemSettings: RemoteSystemSettings;
   shelfProducts: ProductItem[];
   addProductToShelf: (product: Omit<ProductItem, 'id'>) => void;
   removeProductFromShelf: (productId: string) => void;
@@ -150,10 +160,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [articles] = useState<Article[]>(ARTICLES);
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
   const [bookmarkedArticleIds, setBookmarkedArticleIds] = useState<string[]>([]);
+  const [bookmarkedIngredientIds, setBookmarkedIngredientIds] = useState<string[]>([]);
 
   const [ingredients, setIngredients] = useState<Ingredient[]>(INGREDIENTS_DATABASE);
   const [selectedIngredient, setSelectedIngredient] = useState<Ingredient | null>(null);
   const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(SHELF_PRODUCTS);
+  const [quizOptions, setQuizOptions] = useState<RemoteQuizOption[]>([]);
+  const [systemSettings, setSystemSettings] = useState<RemoteSystemSettings>({
+    aiModel: getOpenAiModel(),
+    fallbackMode: 'Chỉ dùng kết quả phân tích cloud',
+    dailyScanLimit: 10,
+    apiTimeoutSec: 15,
+    autoGenerateRoutine: true,
+    sensitiveFilterEnabled: true,
+    autoErrorLogging: true,
+    minImageConfidence: 80,
+  });
   const [shelfProducts, setShelfProducts] = useState<ProductItem[]>(SHELF_PRODUCTS);
 
   const [journalEntries, setJournalEntries] = useState<JournalRecord[]>([]);
@@ -318,26 +340,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const syncLiveCatalogFromSupabase = async () => {
-    const live = await databaseService.fetchActiveCatalogFromSupabase();
-    if (live.products && live.products.length > 0) {
-      setCatalogProducts(live.products);
+  const syncLiveCatalogFromSupabase = useCallback(async () => {
+    const [liveCatalog, liveAdminConfig] = await Promise.all([
+      databaseService.fetchActiveCatalogFromSupabase(),
+      databaseService.fetchLiveAdminConfig(),
+    ]);
+    if (liveCatalog.products && liveCatalog.products.length > 0) {
+      setCatalogProducts(liveCatalog.products);
     }
-    if (live.ingredients && live.ingredients.length > 0) {
-      setIngredients(live.ingredients);
+    if (liveCatalog.ingredients && liveCatalog.ingredients.length > 0) {
+      setIngredients(liveCatalog.ingredients);
     }
-  };
+    if (liveAdminConfig.quizOptions && liveAdminConfig.quizOptions.length > 0) {
+      setQuizOptions(liveAdminConfig.quizOptions);
+    }
+    if (liveAdminConfig.systemSettings) {
+      applyRemoteAiModelOverride(liveAdminConfig.systemSettings.aiModel);
+      setSystemSettings({
+        ...liveAdminConfig.systemSettings,
+        aiModel: getOpenAiModel(),
+      });
+    }
+  }, []);
 
-  const refreshConnectionStatus = async () => {
+  const refreshConnectionStatus = useCallback(async () => {
     await loadStoredCredentials();
     setIsSupabaseReady(isSupabaseConfigured());
     setIsGeminiReady(isGeminiConfigured());
-    syncLiveCatalogFromSupabase();
-  };
+    await syncLiveCatalogFromSupabase();
+  }, [syncLiveCatalogFromSupabase]);
 
   useEffect(() => {
-    refreshConnectionStatus();
-  }, []);
+    let active = true;
+    loadStoredCredentials().then(async () => {
+      if (!active) return;
+      setIsSupabaseReady(isSupabaseConfigured());
+      setIsGeminiReady(isGeminiConfigured());
+      await syncLiveCatalogFromSupabase();
+    });
+    return () => {
+      active = false;
+    };
+  }, [syncLiveCatalogFromSupabase]);
 
   const signUpWithSupabase = async (
     name: string,
@@ -765,6 +809,63 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
+  const toggleIngredientBookmark = (ingredientId: string) => {
+    setBookmarkedIngredientIds(prev =>
+      prev.includes(ingredientId)
+        ? prev.filter(id => id !== ingredientId)
+        : [...prev, ingredientId]
+    );
+  };
+
+  const exportUserDataJson = (): string => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      app: 'PureSkin AI v2.1.4',
+      profile: {
+        name: user.name,
+        email: user.email,
+        skinType: user.skinType,
+        concerns: user.concerns,
+        sensitivity: user.sensitivity || 'Trung bình',
+        goals: user.goals,
+        gender: user.gender || 'Nam',
+        birthYear: user.birthYear || '2002',
+        location: user.location,
+      },
+      summary: {
+        scanCount: scanHistory.length,
+        journalCount: journalEntries.length,
+        shelfProductCount: shelfProducts.length,
+        savedArticleCount: bookmarkedArticleIds.length,
+        savedIngredientCount: bookmarkedIngredientIds.length,
+      },
+      scans: scanHistory.map(s => ({
+        id: s.id,
+        date: s.date,
+        overallScore: s.overallScore,
+        detectedSkinType: s.detectedSkinType,
+      })),
+      journals: journalEntries,
+      shelfProducts: shelfProducts.map(p => ({
+        name: p.name,
+        brand: p.brand,
+        price: p.price,
+        note: p.note || '',
+      })),
+    };
+    return JSON.stringify(payload, null, 2);
+  };
+
+  const deleteAccountAndData = async () => {
+    setBookmarkedArticleIds([]);
+    setBookmarkedIngredientIds([]);
+    setScanHistory([]);
+    setJournalEntries([]);
+    setComplianceLogs([]);
+    setShelfProducts([]);
+    await signOutUser();
+  };
+
   const addProductToShelf = (product: Omit<ProductItem, 'id'>) => {
     const newProd: ProductItem = {
       ...product,
@@ -992,10 +1093,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setSelectedArticle,
         bookmarkedArticleIds,
         toggleBookmark,
+        bookmarkedIngredientIds,
+        toggleIngredientBookmark,
+        exportUserDataJson,
+        deleteAccountAndData,
         ingredients,
         selectedIngredient,
         setSelectedIngredient,
         catalogProducts,
+        quizOptions,
+        systemSettings,
         shelfProducts,
         addProductToShelf,
         removeProductFromShelf,

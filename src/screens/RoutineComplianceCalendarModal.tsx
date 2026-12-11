@@ -31,7 +31,7 @@ export const RoutineComplianceCalendarModal: React.FC<RoutineComplianceCalendarM
   onClose,
 }) => {
   const { complianceLogs, toggleComplianceSlot } = useApp();
-  const now = new Date();
+  const now = useMemo(() => new Date(), []);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth()); // 0-indexed
   const todayIso = formatIso(now.getFullYear(), now.getMonth(), now.getDate());
@@ -48,7 +48,7 @@ export const RoutineComplianceCalendarModal: React.FC<RoutineComplianceCalendarM
   const calendarCells = useMemo(() => {
     const firstDow = new Date(viewYear, viewMonth, 1).getDay();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    const cells: Array<{ day: number | null; iso?: string }> = [];
+    const cells: { day: number | null; iso?: string }[] = [];
     for (let i = 0; i < firstDow; i++) cells.push({ day: null });
     for (let d = 1; d <= daysInMonth; d++) {
       cells.push({ day: d, iso: formatIso(viewYear, viewMonth, d) });

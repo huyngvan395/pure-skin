@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
@@ -19,12 +21,16 @@ import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
+import { getOpenAiModel } from '../services/supabase';
 import {
   ProductItem,
   RoutineImportAnalysisResult,
   RoutineStep,
 } from '../types';
-import { analyzeImportedRoutineWithAI } from '../services/aiService';
+import {
+  analyzeImportedRoutineWithAI,
+  analyzeProductIngredientsWithAI,
+} from '../services/aiService';
 
 interface ImportRoutineFlowModalProps {
   visible: boolean;
@@ -32,7 +38,7 @@ interface ImportRoutineFlowModalProps {
   onApplied?: (msg: string) => void;
 }
 
-type ImportStep = 'start' | 'select' | 'analysis';
+type ImportStep = 'start' | 'scan_product' | 'select' | 'analysis';
 
 interface SelectedImportProduct {
   id: string;
@@ -73,6 +79,11 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<RoutineImportAnalysisResult | null>(null);
 
+  // Product Scanner State (Quét sản phẩm bằng AI Vision)
+  const [scanningProduct, setScanningProduct] = useState(false);
+  const [scanProductError, setScanProductError] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+
   // Review Schedule Popup State (Figma 389:433)
   const [showSchedulePopup, setShowSchedulePopup] = useState(false);
   const [editableSlots, setEditableSlots] = useState<
@@ -85,6 +96,8 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
     setCustomName('');
     setCustomActive('');
     setAiError(null);
+    setScanProductError(null);
+    setScanNotice(null);
     setShowSchedulePopup(false);
     onClose();
   };
@@ -159,6 +172,111 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
     }));
     setSelectedProducts(prefilled);
     setStep('select');
+  };
+
+  const handleScanProductPhoto = async (source: 'camera' | 'library') => {
+    setScanProductError(null);
+    try {
+      let pickerResult: ImagePicker.ImagePickerResult;
+
+      if (source === 'camera' && Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          setScanProductError('Vui lòng cấp quyền Camera hoặc chọn ảnh nhãn sản phẩm từ thư viện.');
+          return;
+        }
+        pickerResult = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 0.85,
+          base64: true,
+        });
+      } else {
+        if (Platform.OS !== 'web') {
+          const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!perm.granted) {
+            setScanProductError('Vui lòng cấp quyền Thư viện ảnh để chọn ảnh sản phẩm.');
+            return;
+          }
+        }
+        pickerResult = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 0.85,
+          base64: true,
+        });
+      }
+
+      if (pickerResult.canceled || !pickerResult.assets?.[0]) {
+        return;
+      }
+
+      const asset = pickerResult.assets[0];
+      let base64Data = asset.base64 || '';
+
+      // On Web, extract base64 from data URI or blob URI if picker didn't populate asset.base64
+      if (!base64Data && Platform.OS === 'web' && asset.uri) {
+        if (asset.uri.startsWith('data:image/')) {
+          base64Data = asset.uri.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '');
+        } else {
+          const blob = await fetch(asset.uri).then(r => r.blob());
+          base64Data = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = typeof reader.result === 'string' ? reader.result : '';
+              resolve(res.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, ''));
+            };
+            reader.onerror = () => reject(new Error('Không đọc được dữ liệu ảnh sản phẩm.'));
+            reader.readAsDataURL(blob);
+          });
+        }
+      }
+
+      if (!base64Data) {
+        setScanProductError('Không lấy được dữ liệu ảnh rõ nét. Vui lòng thử chụp/chọn ảnh khác.');
+        return;
+      }
+
+      setScanningProduct(true);
+      const scanned = await analyzeProductIngredientsWithAI({
+        productName: 'Sản phẩm quét từ ảnh',
+        brand: 'Dược mỹ phẩm',
+        base64Image: base64Data,
+        mimeType: asset.mimeType || 'image/jpeg',
+        userProfile: user,
+      });
+
+      const actives = Array.from(
+        new Set([
+          ...(scanned.beneficialActives || []),
+          ...(scanned.cautionIngredients || []),
+          ...(scanned.parsedIngredients || []).slice(0, 6).map(i => i.name),
+        ])
+      ).filter(Boolean);
+
+      const newScannedProduct: SelectedImportProduct = {
+        id: `scan_prod_${Date.now()}`,
+        name: scanned.productName || 'Sản phẩm đã quét AI',
+        brand: scanned.brand || 'Dược mỹ phẩm',
+        category: 'skincare',
+        activeIngredients: actives,
+      };
+
+      setSelectedProducts(prev => {
+        const exists = prev.some(
+          p => p.name.toLowerCase() === newScannedProduct.name.toLowerCase()
+        );
+        return exists ? prev : [newScannedProduct, ...prev];
+      });
+      setScanNotice(`Đã quét & thêm "${newScannedProduct.name}" (${actives.length} hoạt chất)`);
+      setStep('select');
+    } catch (err: any) {
+      setScanProductError(
+        err?.message || 'Không thể nhận diện nhãn sản phẩm từ ảnh này. Hãy thử chụp rõ hơn.'
+      );
+    } finally {
+      setScanningProduct(false);
+    }
   };
 
   const runAiAnalysis = async () => {
@@ -272,6 +390,8 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
           title={
             step === 'start'
               ? 'Nhập chu trình'
+              : step === 'scan_product'
+              ? 'Quét sản phẩm'
               : step === 'select'
               ? 'Thêm sản phẩm'
               : 'Phân tích AI'
@@ -279,13 +399,15 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
           subtitle={
             step === 'start'
               ? 'Bước 1/3 · Chọn cách nhập'
+              : step === 'scan_product'
+              ? 'Chụp nhãn bao bì hoặc tải ảnh thành phần'
               : step === 'select'
               ? `Bước 2/3 · Đã chọn ${selectedProducts.length} sản phẩm`
-              : 'Bước 3/3 · Soi xung đột hoạt chất (gemini-3.5-flash-lite)'
+              : `Bước 3/3 · Soi xung đột hoạt chất (OpenAI ${getOpenAiModel()})`
           }
           onBack={() => {
             if (step === 'analysis') setStep('select');
-            else if (step === 'select') setStep('start');
+            else if (step === 'select' || step === 'scan_product') setStep('start');
             else resetAndClose();
           }}
         />
@@ -304,6 +426,23 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
             <View style={styles.methodGrid}>
               <TouchableOpacity
                 style={styles.methodCardPrimary}
+                onPress={() => {
+                  setScanProductError(null);
+                  setStep('scan_product');
+                }}
+                activeOpacity={0.85}
+              >
+                <View style={styles.methodIconCircle}>
+                  <Ionicons name="camera-outline" size={26} color={colors.teal} />
+                </View>
+                <Text style={styles.methodTitle}>Quét sản phẩm</Text>
+                <Text style={styles.methodDesc}>
+                  Chụp bao bì hoặc tải ảnh bảng thành phần để AI tự động nhận diện sản phẩm & hoạt chất vào chu trình
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.methodCardSecondary}
                 onPress={() => setStep('select')}
                 activeOpacity={0.85}
               >
@@ -337,7 +476,7 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
                 <View style={{ flex: 1 }}>
                   <Text style={styles.tipTitle}>Mẹo nhanh</Text>
                   <Text style={styles.tipDesc}>
-                    Nên thêm đầy đủ sản phẩm có hoạt chất mạnh như Retinol, BHA, AHA, Vitamin C, Niacinamide để AI phát hiện chính xác xung đột.
+                    Quét nhãn bao bì hoặc thêm đủ sản phẩm có hoạt chất mạnh như Retinol, BHA, AHA, Vitamin C, Niacinamide để AI phát hiện chính xác xung đột.
                   </Text>
                 </View>
               </View>
@@ -357,6 +496,76 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
           </ScrollView>
         )}
 
+        {/* STEP 1B: AI Product Label Scanner */}
+        {step === 'scan_product' && (
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <Card style={styles.scanHeroCard}>
+              <View style={styles.scanHeroIconCircle}>
+                <Ionicons name="scan-outline" size={34} color={colors.teal} />
+              </View>
+              <Text style={styles.scanHeroTitle}>Quét nhãn bao bì hoặc bảng thành phần</Text>
+              <Text style={styles.scanHeroSub}>
+                Chụp mặt trước sản phẩm hoặc mặt sau bảng thành phần INCI dưới ánh sáng rõ. AI ({getOpenAiModel()}) sẽ tự động đọc tên, hãng và hoạt chất chính để thêm vào chu trình.
+              </Text>
+
+              {scanningProduct ? (
+                <View style={styles.scanningBox}>
+                  <ActivityIndicator size="large" color={colors.teal} />
+                  <Text style={styles.scanningTitle}>AI đang đọc nhãn & tách hoạt chất...</Text>
+                  <Text style={styles.scanningSub}>Vui lòng đợi trong giây lát</Text>
+                </View>
+              ) : (
+                <View style={styles.scanBtnGroup}>
+                  {Platform.OS !== 'web' && (
+                    <Button
+                      title="Chụp ảnh sản phẩm bằng Camera"
+                      size="lg"
+                      onPress={() => handleScanProductPhoto('camera')}
+                    />
+                  )}
+                  <TouchableOpacity
+                    style={Platform.OS === 'web' ? styles.scanPrimaryBtn : styles.scanSecondaryBtn}
+                    onPress={() => handleScanProductPhoto('library')}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons
+                      name="images-outline"
+                      size={18}
+                      color={Platform.OS === 'web' ? '#FFFFFF' : colors.teal}
+                    />
+                    <Text
+                      style={
+                        Platform.OS === 'web' ? styles.scanPrimaryBtnText : styles.scanSecondaryBtnText
+                      }
+                    >
+                      {Platform.OS === 'web'
+                        ? 'Chọn ảnh sản phẩm từ máy tính'
+                        : 'Chọn ảnh sản phẩm từ thư viện'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {scanProductError && (
+                <View style={styles.scanErrorBox}>
+                  <Ionicons name="alert-circle" size={16} color={colors.status.error} />
+                  <Text style={styles.scanErrorText}>{scanProductError}</Text>
+                </View>
+              )}
+            </Card>
+
+            <TouchableOpacity
+              style={styles.switchManualLink}
+              onPress={() => setStep('select')}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.switchManualText}>
+                Hoặc chuyển sang tìm kiếm / nhập tên sản phẩm thủ công →
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+        )}
+
         {/* STEP 2: Manual Input / Search (Figma 45:396) */}
         {step === 'select' && (
           <View style={{ flex: 1 }}>
@@ -364,6 +573,16 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
               contentContainerStyle={[styles.scrollContent, { paddingBottom: 110 }]}
               showsVerticalScrollIndicator={false}
             >
+              {scanNotice && (
+                <View style={styles.scanSuccessBanner}>
+                  <Ionicons name="checkmark-circle" size={18} color={colors.teal} />
+                  <Text style={styles.scanSuccessText}>{scanNotice}</Text>
+                  <TouchableOpacity onPress={() => setStep('scan_product')} activeOpacity={0.75}>
+                    <Text style={styles.scanMoreText}>Quét thêm</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
               {/* Search Box */}
               <View style={styles.searchBar}>
                 <Ionicons name="search-outline" size={18} color={colors.text.light} />
@@ -435,7 +654,7 @@ export const ImportRoutineFlowModal: React.FC<ImportRoutineFlowModalProps> = ({
                 <View style={styles.emptySearchBox}>
                   <Ionicons name="search-outline" size={28} color={colors.text.light} />
                   <Text style={styles.emptySearchText}>
-                    Không tìm thấy sản phẩm khớp "{searchQuery}". Bạn có thể gõ tên vào ô "Thêm nhanh sản phẩm ngoài danh mục" ở trên.
+                    Không tìm thấy sản phẩm khớp &ldquo;{searchQuery}&rdquo;. Bạn có thể gõ tên vào ô &ldquo;Thêm nhanh sản phẩm ngoài danh mục&rdquo; ở trên.
                   </Text>
                 </View>
               ) : (
@@ -810,6 +1029,134 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.text.slate,
     lineHeight: 18,
+  },
+  scanHeroCard: {
+    padding: spacing.lg,
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.mintTint,
+    borderWidth: 1,
+    borderColor: colors.mintBorderLight,
+  },
+  scanHeroIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: colors.softMint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanHeroTitle: {
+    fontSize: typography.size.lg,
+    fontFamily: typography.fontFamily.bold,
+    fontWeight: typography.weight.bold,
+    color: colors.text.primary,
+    textAlign: 'center',
+  },
+  scanHeroSub: {
+    fontSize: typography.size.xs,
+    color: colors.text.subtle,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  scanningBox: {
+    alignItems: 'center',
+    paddingVertical: 16,
+    gap: 8,
+  },
+  scanningTitle: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.bold,
+    color: colors.teal,
+  },
+  scanningSub: {
+    fontSize: 12,
+    color: colors.text.subtle,
+  },
+  scanBtnGroup: {
+    width: '100%',
+    gap: 10,
+    marginTop: 6,
+  },
+  scanPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 50,
+    borderRadius: borderRadius.lg,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 16,
+  },
+  scanPrimaryBtnText: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.bold,
+    color: '#FFFFFF',
+  },
+  scanSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: borderRadius.lg,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    paddingHorizontal: 16,
+  },
+  scanSecondaryBtnText: {
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.semibold,
+    color: colors.teal,
+  },
+  scanErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.status.errorBg,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: borderRadius.md,
+    width: '100%',
+  },
+  scanErrorText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.status.errorDark,
+    lineHeight: 17,
+  },
+  switchManualLink: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  switchManualText: {
+    fontSize: 13,
+    fontWeight: typography.weight.semibold,
+    color: colors.teal,
+  },
+  scanSuccessBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.softMint,
+    borderWidth: 1,
+    borderColor: colors.mintBorderStrong,
+    borderRadius: borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  scanSuccessText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: typography.weight.semibold,
+    color: colors.tealDark,
+  },
+  scanMoreText: {
+    fontSize: 12,
+    fontWeight: typography.weight.bold,
+    color: colors.teal,
+    textDecorationLine: 'underline',
   },
   searchBar: {
     flexDirection: 'row',

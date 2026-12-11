@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import {
-  IconDatabase,
+  IconCheckCircle,
+  IconChevronDown,
   IconEye,
   IconEyeOff,
   IconPlus,
@@ -39,9 +40,8 @@ import { exportToCsv, formatDateVi, formatRelativeTimeVi } from '../utils/csvExp
 const webPointer: ViewStyle = Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {};
 
 const AI_MODEL_CHOICES = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-2.5-flash',
+  'gpt-4o-mini',
+  'gpt-4o',
 ];
 
 const FALLBACK_CHOICES = [
@@ -65,10 +65,10 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
   onToast,
 }) => {
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [pinging, setPinging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [migrationRequired, setMigrationRequired] = useState(false);
+  const [openSelect, setOpenSelect] = useState<'model' | 'fallback' | null>(null);
 
   const [settings, setSettings] = useState<AdminSystemSettings | null>(null);
   const [admins, setAdmins] = useState<AdminStaffAccount[]>([]);
@@ -100,8 +100,21 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    let cancelled = false;
+    fetchSystemSettingsBundle().then(res => {
+      if (cancelled) return;
+      setSettings(res.settings);
+      setAdmins(res.admins);
+      setAuditLogs(res.auditLogs);
+      setServices(res.services);
+      setMigrationRequired(res.migrationRequired);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     onRegisterExporter(() => {
@@ -116,10 +129,8 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
 
   const handleSaveSettings = useCallback(async () => {
     if (!settings) return;
-    setSaving(true);
     onSavingChange?.(true);
     const res = await saveSystemSettings(settings, sessionUser.name);
-    setSaving(false);
     onSavingChange?.(false);
     if (!res.success) {
       onToast('error', res.error || 'Không thể lưu cấu hình hệ thống.');
@@ -134,7 +145,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
       prev
         ? {
             ...prev,
-            aiModel: 'gemini-3.5-flash-lite',
+            aiModel: 'gpt-4o-mini',
             fallbackMode: 'Chỉ dùng kết quả phân tích cloud',
             dailyScanLimit: 10,
             apiTimeoutSec: 15,
@@ -388,83 +399,100 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
       </AdminCard>
 
       <View style={styles.twoCol}>
-        {/* LEFT COLUMN: AI Config + System Limits */}
+        {/* LEFT COLUMN: AI Config + System Limits (1:1 Figma Screen 05) */}
         <View style={{ flex: 1.35, minWidth: 440, gap: 18 }}>
           {settings ? (
-            <AdminCard style={{ gap: 18 }}>
-              <View style={styles.sectionHeader}>
-                <View>
-                  <Text style={styles.sectionTitle}>Cấu hình Mô hình AI & Dự phòng</Text>
-                  <Text style={styles.sectionSub}>
-                    Điều chỉnh mô hình phân tích da, giới hạn lượt scan mỗi ngày và cơ chế dự phòng
-                  </Text>
+            <AdminCard style={{ gap: 18, zIndex: 20 }}>
+              <Text style={styles.sectionTitle}>Cấu hình AI Model & Cơ chế Fallback</Text>
+
+              {/* Row 1: AI Model + Fallback Dropdowns side by side */}
+              <View style={[styles.limitsGrid, { zIndex: 30 }]}>
+                <View style={[styles.limitBox, { position: 'relative' as any, zIndex: 32 }]}>
+                  <Text style={styles.fieldLabel}>AI Model chính</Text>
+                  <Pressable
+                    onPress={() => setOpenSelect(prev => (prev === 'model' ? null : 'model'))}
+                    style={[styles.selectBox, webPointer]}
+                  >
+                    <Text style={styles.selectBoxText} numberOfLines={1}>
+                      {settings.aiModel}
+                    </Text>
+                    <IconChevronDown size={15} color={adminColors.textSubtle} />
+                  </Pressable>
+                  {openSelect === 'model' ? (
+                    <View style={styles.selectMenu}>
+                      {AI_MODEL_CHOICES.map(model => {
+                        const active = settings.aiModel === model;
+                        return (
+                          <Pressable
+                            key={model}
+                            onPress={() => {
+                              setSettings({ ...settings, aiModel: model });
+                              setOpenSelect(null);
+                            }}
+                            style={[styles.selectItem, active && styles.selectItemActive, webPointer]}
+                          >
+                            <Text
+                              style={[
+                                styles.selectItemText,
+                                active && { color: adminColors.teal, fontWeight: '600' },
+                              ]}
+                            >
+                              {model}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
                 </View>
-                <AdminButton
-                  label="Lưu cấu hình"
-                  variant="primary"
-                  size="sm"
-                  loading={saving}
-                  disabled={migrationRequired}
-                  onPress={handleSaveSettings}
-                />
+
+                <View style={[styles.limitBox, { position: 'relative' as any, zIndex: 31 }]}>
+                  <Text style={styles.fieldLabel}>Cơ chế Fallback khi lỗi API</Text>
+                  <Pressable
+                    onPress={() => setOpenSelect(prev => (prev === 'fallback' ? null : 'fallback'))}
+                    style={[styles.selectBox, webPointer]}
+                  >
+                    <Text style={styles.selectBoxText} numberOfLines={1}>
+                      {settings.fallbackMode}
+                    </Text>
+                    <IconChevronDown size={15} color={adminColors.textSubtle} />
+                  </Pressable>
+                  {openSelect === 'fallback' ? (
+                    <View style={styles.selectMenu}>
+                      {FALLBACK_CHOICES.map(mode => {
+                        const active = settings.fallbackMode === mode;
+                        return (
+                          <Pressable
+                            key={mode}
+                            onPress={() => {
+                              setSettings({ ...settings, fallbackMode: mode });
+                              setOpenSelect(null);
+                            }}
+                            style={[styles.selectItem, active && styles.selectItemActive, webPointer]}
+                          >
+                            <Text
+                              style={[
+                                styles.selectItemText,
+                                active && { color: adminColors.teal, fontWeight: '600' },
+                              ]}
+                            >
+                              {mode}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
               </View>
 
-              {/* AI Model Selection */}
-              <View style={{ gap: 8 }}>
-                <Text style={styles.fieldLabel}>Mô hình AI mặc định</Text>
-                <View style={styles.choiceList}>
-                  {AI_MODEL_CHOICES.map(model => {
-                    const active = settings.aiModel === model;
-                    return (
-                      <Pressable
-                        key={model}
-                        onPress={() => setSettings({ ...settings, aiModel: model })}
-                        style={[styles.choicePill, active && styles.choicePillActive, webPointer]}
-                      >
-                        <Text
-                          style={[
-                            styles.choicePillText,
-                            active && { color: adminColors.teal, fontWeight: '600' },
-                          ]}
-                        >
-                          {model}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Fallback Mode */}
-              <View style={{ gap: 8 }}>
-                <Text style={styles.fieldLabel}>Chế độ Fallback khi API quá tải</Text>
-                <View style={styles.choiceList}>
-                  {FALLBACK_CHOICES.map(mode => {
-                    const active = settings.fallbackMode === mode;
-                    return (
-                      <Pressable
-                        key={mode}
-                        onPress={() => setSettings({ ...settings, fallbackMode: mode })}
-                        style={[styles.choicePill, active && styles.choicePillActive, webPointer]}
-                      >
-                        <Text
-                          style={[
-                            styles.choicePillText,
-                            active && { color: adminColors.teal, fontWeight: '600' },
-                          ]}
-                        >
-                          {mode}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Numeric Limits Row */}
+              {/* Row 2: Daily Scan Limit (with Mint Progress Track) + API Timeout */}
               <View style={styles.limitsGrid}>
                 <View style={styles.limitBox}>
-                  <Text style={styles.fieldLabel}>Giới hạn scan / ngày / user</Text>
+                  <View style={styles.limitHeaderRow}>
+                    <Text style={styles.fieldLabel}>Giới hạn lượt scan / ngày / user</Text>
+                    <Text style={styles.limitValueTeal}>{settings.dailyScanLimit} lượt / ngày</Text>
+                  </View>
                   <View style={styles.stepper}>
                     <Pressable
                       onPress={() =>
@@ -477,7 +505,16 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     >
                       <Text style={styles.stepBtnText}>−</Text>
                     </Pressable>
-                    <Text style={styles.stepValue}>{settings.dailyScanLimit} lượt/ngày</Text>
+                    <View style={styles.sliderTrack}>
+                      <View
+                        style={[
+                          styles.sliderFill,
+                          {
+                            width: `${Math.min(100, Math.max(8, (settings.dailyScanLimit / 30) * 100))}%` as any,
+                          },
+                        ]}
+                      />
+                    </View>
                     <Pressable
                       onPress={() =>
                         setSettings({
@@ -493,7 +530,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                 </View>
 
                 <View style={styles.limitBox}>
-                  <Text style={styles.fieldLabel}>Thời gian chờ API (giây)</Text>
+                  <Text style={styles.fieldLabel}>Thời gian phản hồi tối đa</Text>
                   <View style={styles.stepper}>
                     <Pressable
                       onPress={() =>
@@ -506,7 +543,9 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     >
                       <Text style={styles.stepBtnText}>−</Text>
                     </Pressable>
-                    <Text style={styles.stepValue}>{settings.apiTimeoutSec} giây</Text>
+                    <Text style={styles.stepValue}>
+                      {settings.apiTimeoutSec} giây{settings.apiTimeoutSec === 15 ? ' (Khuyến nghị)' : ''}
+                    </Text>
                     <Pressable
                       onPress={() =>
                         setSettings({
@@ -522,45 +561,15 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                 </View>
               </View>
 
-              {/* Alert Thresholds */}
-              <View style={styles.limitsGrid}>
-                <View style={styles.limitBox}>
-                  <Text style={styles.fieldLabel}>Ngưỡng độ tin cậy tối thiểu (%)</Text>
-                  <TextInput
-                    value={String(settings.minImageConfidence)}
-                    onChangeText={t =>
-                      setSettings({
-                        ...settings,
-                        minImageConfidence: Math.min(99, Math.max(50, Number(t) || 80)),
-                      })
-                    }
-                    keyboardType="numeric"
-                    style={styles.input}
-                  />
-                </View>
-                <View style={styles.limitBox}>
-                  <Text style={styles.fieldLabel}>Ngưỡng cảnh báo tỉ lệ lỗi API (%)</Text>
-                  <TextInput
-                    value={String(settings.errorRateThreshold)}
-                    onChangeText={t =>
-                      setSettings({
-                        ...settings,
-                        errorRateThreshold: Math.max(0.1, Number(t) || 1.5),
-                      })
-                    }
-                    keyboardType="numeric"
-                    style={styles.input}
-                  />
-                </View>
-              </View>
-
-              {/* 3 Operational Toggles */}
-              <View style={styles.toggleList}>
-                <View style={styles.toggleRow}>
+              {/* 3 Operational Toggles (1:1 Figma Screen 05 Copy & Card Rows) */}
+              <View style={styles.toggleCardList}>
+                <View style={styles.toggleCardRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.toggleTitle}>Tự động tạo chu trình chăm sóc sau khi Scan</Text>
+                    <Text style={styles.toggleTitle}>
+                      Tự động tạo chu trình Sáng / Tối / Tuần sau khi scan
+                    </Text>
                     <Text style={styles.toggleSub}>
-                      Gợi ý chu trình Sáng / Tối dựa trên điểm 7 chỉ số da của người dùng
+                      Áp dụng trực tiếp vào chu trình chăm sóc hàng ngày của người dùng
                     </Text>
                   </View>
                   <AdminToggle
@@ -569,11 +578,13 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   />
                 </View>
 
-                <View style={styles.toggleRow}>
+                <View style={styles.toggleCardRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.toggleTitle}>Bộ lọc an toàn & kiểm tra chất lượng ảnh đầu vào</Text>
+                    <Text style={styles.toggleTitle}>
+                      Bật bộ lọc an toàn hoạt chất cho nhóm Da nhạy cảm
+                    </Text>
                     <Text style={styles.toggleSub}>
-                      Cảnh báo ảnh thiếu sáng hoặc mờ trước khi gọi API phân tích
+                      Hạn chế tự động gợi ý Retinol nồng độ cao hoặc BHA 2% khi độ nhạy cảm cao
                     </Text>
                   </View>
                   <AdminToggle
@@ -582,11 +593,13 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   />
                 </View>
 
-                <View style={[styles.toggleRow, { borderBottomWidth: 0 }]}>
+                <View style={styles.toggleCardRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.toggleTitle}>Tự động ghi nhật ký lỗi AI & cảnh báo vận hành</Text>
+                    <Text style={styles.toggleTitle}>
+                      Tự động lưu log chi tiết khi phiên AI gặp cảnh báo hoặc lỗi
+                    </Text>
                     <Text style={styles.toggleSub}>
-                      Lưu thông tin độ trễ và lỗi phản hồi để đội ngũ vận hành kiểm tra
+                      Ghi nhận payload và mã lỗi API để đội kỹ thuật xử lý nhanh
                     </Text>
                   </View>
                   <AdminToggle
@@ -598,7 +611,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
             </AdminCard>
           ) : null}
 
-          {/* Dedicated Threshold Summary Card (Synced 100% with Figma 05 bottom-left card) */}
+          {/* Dedicated Threshold Summary Card (Interactive 3 Tiles synced 100% with Figma 05) */}
           {settings ? (
             <AdminCard style={{ gap: 14 }}>
               <Text style={styles.sectionTitle}>Giới hạn hệ thống & Ngưỡng cảnh báo vận hành</Text>
@@ -615,20 +628,78 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
 
                 <View style={styles.thresholdTile}>
                   <Text style={styles.thresholdTileLabel}>Độ tin cậy ảnh tối thiểu</Text>
-                  <View style={[styles.thresholdPill, { backgroundColor: adminColors.warningBg }]}>
-                    <Text style={[styles.thresholdPillText, { color: adminColors.warningDark }]}>
-                      &gt;= {settings.minImageConfidence}%
-                    </Text>
+                  <View style={styles.thresholdInlineRow}>
+                    <View style={[styles.thresholdPill, { backgroundColor: adminColors.warningBg }]}>
+                      <Text style={[styles.thresholdPillText, { color: adminColors.warningDark }]}>
+                        &gt;= {settings.minImageConfidence}%
+                      </Text>
+                    </View>
+                    <View style={styles.miniStepper}>
+                      <Pressable
+                        onPress={() =>
+                          setSettings({
+                            ...settings,
+                            minImageConfidence: Math.max(50, settings.minImageConfidence - 5),
+                          })
+                        }
+                        style={[styles.miniStepBtn, webPointer]}
+                      >
+                        <Text style={styles.miniStepText}>−</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() =>
+                          setSettings({
+                            ...settings,
+                            minImageConfidence: Math.min(99, settings.minImageConfidence + 5),
+                          })
+                        }
+                        style={[styles.miniStepBtn, webPointer]}
+                      >
+                        <Text style={styles.miniStepText}>+</Text>
+                      </Pressable>
+                    </View>
                   </View>
                   <Text style={styles.thresholdTileHint}>Gắn cờ Cảnh báo nếu ảnh mờ</Text>
                 </View>
 
                 <View style={styles.thresholdTile}>
                   <Text style={styles.thresholdTileLabel}>Ngưỡng tỉ lệ lỗi API</Text>
-                  <View style={[styles.thresholdPill, { backgroundColor: adminColors.errorBg }]}>
-                    <Text style={[styles.thresholdPillText, { color: adminColors.errorDark }]}>
-                      &gt; {settings.errorRateThreshold}% / 15p
-                    </Text>
+                  <View style={styles.thresholdInlineRow}>
+                    <View style={[styles.thresholdPill, { backgroundColor: adminColors.errorBg }]}>
+                      <Text style={[styles.thresholdPillText, { color: adminColors.errorDark }]}>
+                        &gt; {settings.errorRateThreshold}% / 15p
+                      </Text>
+                    </View>
+                    <View style={styles.miniStepper}>
+                      <Pressable
+                        onPress={() =>
+                          setSettings({
+                            ...settings,
+                            errorRateThreshold: Math.max(
+                              0.5,
+                              Number((settings.errorRateThreshold - 0.5).toFixed(1))
+                            ),
+                          })
+                        }
+                        style={[styles.miniStepBtn, webPointer]}
+                      >
+                        <Text style={styles.miniStepText}>−</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() =>
+                          setSettings({
+                            ...settings,
+                            errorRateThreshold: Math.min(
+                              10,
+                              Number((settings.errorRateThreshold + 0.5).toFixed(1))
+                            ),
+                          })
+                        }
+                        style={[styles.miniStepBtn, webPointer]}
+                      >
+                        <Text style={styles.miniStepText}>+</Text>
+                      </Pressable>
+                    </View>
                   </View>
                   <Text style={styles.thresholdTileHint}>Gửi cảnh báo vận hành</Text>
                 </View>
@@ -637,32 +708,52 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
           ) : null}
         </View>
 
-        {/* RIGHT COLUMN: Live Connection Status + Audit Logs */}
+        {/* RIGHT COLUMN: Live Connection Status (5 Services) + Operational Audit Logs (1:1 Figma 05) */}
         <View style={{ flex: 1, minWidth: 340, gap: 18 }}>
           <AdminCard style={{ gap: 14 }}>
             <View style={styles.sectionHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                <IconDatabase size={18} color={adminColors.teal} />
-                <View>
-                  <Text style={styles.sectionTitle}>Trạng thái kết nối Supabase & API</Text>
-                  <Text style={styles.sectionSub}>Kiểm tra ping trực tiếp tới máy chủ dữ liệu</Text>
-                </View>
+              <Text style={styles.sectionTitle}>Trạng thái kết nối Supabase & API</Text>
+              <View
+                style={[
+                  styles.healthPill,
+                  {
+                    backgroundColor: services.every(s => s.healthy)
+                      ? adminColors.softMint
+                      : adminColors.warningBg,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDotSm,
+                    {
+                      backgroundColor: services.every(s => s.healthy)
+                        ? adminColors.success
+                        : adminColors.warning,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.healthPillText,
+                    {
+                      color: services.every(s => s.healthy)
+                        ? adminColors.teal
+                        : adminColors.warningDark,
+                    },
+                  ]}
+                >
+                  {services.filter(s => s.healthy).length}/{services.length}{' '}
+                  {services.every(s => s.healthy) ? 'Ổn định' : 'Cảnh báo'}
+                </Text>
               </View>
-              <AdminButton
-                label="Kiểm tra lại toàn bộ kết nối"
-                variant="mintOutline"
-                size="sm"
-                loading={pinging}
-                onPress={handlePing}
-                leftIcon={<IconRefresh size={13} color={adminColors.teal} />}
-              />
             </View>
 
             <View style={{ gap: 10 }}>
               {services.map(s => (
                 <View key={s.id} style={styles.serviceCard}>
                   <View style={styles.serviceTop}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 }}>
                       <View
                         style={[
                           styles.statusDot,
@@ -673,45 +764,46 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                           },
                         ]}
                       />
-                      <Text style={styles.cellBold}>{s.name}</Text>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.cellBold} numberOfLines={1}>
+                          {s.name}
+                        </Text>
+                        <Text style={styles.serviceDetail} numberOfLines={1}>
+                          {s.detail}
+                        </Text>
+                      </View>
                     </View>
-                    <View
+                    <Text
                       style={[
-                        styles.roleBadge,
+                        styles.serviceMetricText,
                         {
-                          backgroundColor: s.healthy
-                            ? adminColors.successBg
-                            : adminColors.warningBg,
+                          color: s.healthy ? adminColors.teal : adminColors.warningDark,
                         },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.roleBadgeText,
-                          {
-                            color: s.healthy
-                              ? adminColors.successDark
-                              : adminColors.warningDark,
-                          },
-                        ]}
-                      >
-                        {s.metric}
-                      </Text>
-                    </View>
+                      {s.metric}
+                    </Text>
                   </View>
-                  <Text style={styles.cellSub}>{s.detail}</Text>
                 </View>
               ))}
             </View>
+
+            <AdminButton
+              label="Kiểm tra lại toàn bộ kết nối"
+              variant="mintOutline"
+              size="md"
+              loading={pinging}
+              onPress={handlePing}
+              leftIcon={<IconRefresh size={13} color={adminColors.teal} />}
+              style={{ width: '100%' }}
+            />
           </AdminCard>
 
-          {/* Operational Audit Logs */}
-          <AdminCard style={{ gap: 14 }}>
-            <View>
+          {/* Operational Audit Logs (Soft rounded cards matching Figma 05) */}
+          <AdminCard style={{ gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <IconCheckCircle size={16} color={adminColors.teal} />
               <Text style={styles.sectionTitle}>Nhật ký thao tác vận hành</Text>
-              <Text style={styles.sectionSub}>
-                Lịch sử thay đổi cấu hình, cấp quyền quản trị và cập nhật danh mục
-              </Text>
             </View>
 
             {auditLogs.length === 0 ? (
@@ -721,15 +813,12 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
               />
             ) : (
               <View style={{ gap: 10 }}>
-                {auditLogs.slice(0, 12).map(log => (
-                  <View key={log.id} style={styles.auditRow}>
-                    <View style={styles.auditDot} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.auditText}>
-                        <Text style={{ fontWeight: '700' }}>{log.actorName}</Text> · {log.actionText}
-                      </Text>
-                      <Text style={styles.auditTime}>{formatRelativeTimeVi(log.createdAt)}</Text>
-                    </View>
+                {auditLogs.slice(0, 8).map(log => (
+                  <View key={log.id} style={styles.auditCard}>
+                    <Text style={styles.auditMetaTeal}>
+                      {formatRelativeTimeVi(log.createdAt)} · {log.actorName}
+                    </Text>
+                    <Text style={styles.auditText}>{log.actionText}</Text>
                   </View>
                 ))}
               </View>
@@ -1201,6 +1290,165 @@ const styles = StyleSheet.create({
     fontFamily: adminFont.family,
     fontSize: 12,
     color: adminColors.textSubtle,
+  },
+  selectBox: {
+    height: 40,
+    borderRadius: adminRadius.input,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    backgroundColor: adminColors.surfaceSubtle,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  selectBoxText: {
+    flex: 1,
+    fontFamily: adminFont.family,
+    fontSize: 13,
+    fontWeight: '500',
+    color: adminColors.textPrimary,
+  },
+  selectMenu: {
+    position: 'absolute' as any,
+    top: 68,
+    left: 0,
+    right: 0,
+    backgroundColor: adminColors.surface,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: 5,
+    gap: 2,
+    zIndex: 60,
+    ...(Platform.OS === 'web'
+      ? ({ boxShadow: '0 10px 28px rgba(15, 23, 42, 0.12)' } as any)
+      : {}),
+  },
+  selectItem: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: adminRadius.sm,
+  },
+  selectItemActive: {
+    backgroundColor: adminColors.softMint,
+  },
+  selectItemText: {
+    fontFamily: adminFont.family,
+    fontSize: 12.5,
+    color: adminColors.textSecondary,
+  },
+  limitHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  limitValueTeal: {
+    fontFamily: adminFont.family,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: adminColors.teal,
+  },
+  sliderTrack: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: adminColors.border,
+    marginHorizontal: 10,
+    overflow: 'hidden',
+  },
+  sliderFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: adminColors.primary,
+  },
+  toggleCardList: {
+    gap: 10,
+  },
+  toggleCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.borderSubtle,
+    backgroundColor: adminColors.surfaceSubtle,
+  },
+  thresholdInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  miniStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  miniStepBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    backgroundColor: adminColors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniStepText: {
+    fontFamily: adminFont.family,
+    fontSize: 13,
+    fontWeight: '700',
+    color: adminColors.textSecondary,
+  },
+  healthPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: adminRadius.full,
+  },
+  statusDotSm: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  healthPillText: {
+    fontFamily: adminFont.family,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  serviceDetail: {
+    fontFamily: adminFont.family,
+    fontSize: 11.5,
+    color: adminColors.textSubtle,
+    marginTop: 2,
+  },
+  serviceMetricText: {
+    fontFamily: adminFont.family,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  auditCard: {
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.borderSubtle,
+    backgroundColor: adminColors.surfaceSubtle,
+    gap: 3,
+  },
+  auditMetaTeal: {
+    fontFamily: adminFont.family,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: adminColors.teal,
   },
   formField: {
     gap: 6,

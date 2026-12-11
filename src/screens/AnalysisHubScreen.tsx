@@ -36,6 +36,9 @@ export const AnalysisHubScreen: React.FC = () => {
 
   const [showPreScan, setShowPreScan] = useState<boolean>(false);
   const [showInciScanner, setShowInciScanner] = useState<boolean>(false);
+  const thumbKey = `${latestScan.id}_${String(latestScan.imageUri || '')}`;
+  const [failedThumbKey, setFailedThumbKey] = useState<string | null>(null);
+  const thumbFailed = failedThumbKey === thumbKey;
 
   const hour = new Date().getHours();
   const timeGreeting =
@@ -105,9 +108,14 @@ export const AnalysisHubScreen: React.FC = () => {
             <View style={styles.scanSummaryRow}>
               <View style={styles.faceImageWrapper}>
                 <Image
-                  source={resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)}
+                  source={
+                    thumbFailed
+                      ? DEFAULT_FACE_IMAGE
+                      : resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)
+                  }
                   style={styles.faceThumbnail}
                   resizeMode="cover"
+                  onError={() => setFailedThumbKey(thumbKey)}
                 />
               </View>
 
@@ -122,8 +130,12 @@ export const AnalysisHubScreen: React.FC = () => {
                 </View>
 
                 <View style={styles.scoreRow}>
-                  <View style={styles.scoreDot} />
-                  <Text style={styles.scoreStatus}>{latestScan.statusText}</Text>
+                  <View style={styles.scoreStatusWrap}>
+                    <View style={styles.scoreDot} />
+                    <Text style={styles.scoreStatus}>
+                      {latestScan.statusText}
+                    </Text>
+                  </View>
                   <Text style={styles.scoreNumber}>{latestScan.overallScore}</Text>
                 </View>
               </View>
@@ -297,13 +309,15 @@ export const AnalysisHubScreen: React.FC = () => {
                   name="medkit-outline"
                   size={18}
                   color={colors.primaryDark}
-                  style={{ marginRight: 6 }}
+                  style={{ marginRight: 6, flexShrink: 0 }}
                 />
                 <Text style={styles.weeklyCardTitle}>Phác đồ Sáng · Tối · Tuần</Text>
               </View>
               <Badge
                 label={hasCompletedRealScan ? 'Đã đồng bộ từ ảnh quét' : 'Chuẩn y khoa'}
                 variant="primary"
+                style={{ flexShrink: 0, paddingHorizontal: 10, paddingVertical: 4 }}
+                textStyle={{ fontSize: 11 }}
               />
             </View>
 
@@ -509,6 +523,14 @@ const styles = StyleSheet.create({
   scoreRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  scoreStatusWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
   },
   scoreDot: {
     width: 8,
@@ -516,17 +538,22 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: colors.primary,
     marginRight: 6,
+    marginTop: 6,
+    flexShrink: 0,
   },
   scoreStatus: {
     fontSize: typography.size.sm,
     fontWeight: typography.weight.medium,
     color: colors.text.secondary,
+    lineHeight: 19,
     flex: 1,
+    flexShrink: 1,
   },
   scoreNumber: {
     fontSize: typography.size.xxl,
     fontWeight: typography.weight.bold,
     color: colors.primaryDark,
+    flexShrink: 0,
   },
   metricRow: {
     flexDirection: 'row',
@@ -687,19 +714,23 @@ const styles = StyleSheet.create({
   weeklyHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.xs,
-    gap: 8,
+    alignItems: 'flex-start',
+    marginBottom: spacing.sm,
+    gap: 12,
   },
   weeklyTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
   },
   weeklyCardTitle: {
-    fontSize: typography.size.md,
+    fontSize: 15,
     fontWeight: typography.weight.bold,
     color: colors.text.secondary,
+    lineHeight: 20,
+    flex: 1,
+    flexShrink: 1,
   },
   weeklyCardBody: {
     fontSize: typography.size.sm,

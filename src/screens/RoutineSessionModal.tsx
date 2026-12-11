@@ -13,7 +13,7 @@ import { Header } from '../components/common/Header';
 import { ProductImage } from '../components/common/ProductImage';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
-import { spacing, borderRadius } from '../theme/spacing';
+import { spacing } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 import { RoutineStep } from '../types';
 

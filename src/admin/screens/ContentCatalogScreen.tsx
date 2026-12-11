@@ -47,11 +47,12 @@ const webPointer: ViewStyle = Platform.OS === 'web' ? ({ cursor: 'pointer' } as 
 type ContentTab = 'quiz' | 'catalog' | 'routines' | 'ingredients';
 type CatalogFilter = 'all' | 'skincare' | 'sunscreen' | 'routine';
 
-const QUIZ_GROUPS: Array<{ key: QuizGroupKey; title: string }> = [
+const QUIZ_GROUPS: { key: QuizGroupKey; title: string }[] = [
   { key: 'skin_type', title: 'Loại da' },
   { key: 'main_concern', title: 'Vấn đề chính' },
   { key: 'sensitivity', title: 'Độ nhạy cảm' },
   { key: 'lifestyle', title: 'Lối sống' },
+  { key: 'goals', title: 'Mục tiêu' },
 ];
 
 const ROUTINE_TEMPLATES = [
@@ -166,8 +167,19 @@ export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let cancelled = false;
+    fetchContentCatalog().then(res => {
+      if (cancelled) return;
+      setQuizOptions(res.quizOptions);
+      setProducts(res.products);
+      setMigrationRequired(res.migrationRequired);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const q = globalSearch.trim().toLowerCase();
 
@@ -640,7 +652,7 @@ export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
       <View style={styles.fullTabBar}>
         {(
           [
-            { key: 'quiz', label: 'Bộ câu hỏi Quiz (4 nhóm)' },
+            { key: 'quiz', label: 'Bộ câu hỏi Quiz (5 nhóm)' },
             { key: 'catalog', label: `Danh mục Sản phẩm (${products.length})` },
             { key: 'routines', label: `Mẫu Chu trình (${ROUTINE_TEMPLATES.length})` },
             {
@@ -812,36 +824,42 @@ export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
       {/* TAB 3: ROUTINE TEMPLATES */}
       {activeTab === 'routines' ? (
         <View style={styles.twoColGrid}>
-          {ROUTINE_TEMPLATES.map(rt => (
-            <AdminCard key={rt.id} style={{ flex: 1, minWidth: 360, gap: 14 }}>
-              <View style={styles.quizCardTop}>
-                <Text style={styles.sectionTitle}>{rt.title}</Text>
-                <View style={[styles.catBadge, { backgroundColor: adminColors.softMint }]}>
-                  <Text style={[styles.catBadgeText, { color: adminColors.teal }]}>
-                    {rt.skinType}
-                  </Text>
-                </View>
-              </View>
-              <View style={{ flexDirection: 'row', gap: 14 }}>
-                <View style={styles.routineBox}>
-                  <Text style={styles.routineTitle}>Buổi sáng (AM)</Text>
-                  {rt.stepsMorning.map((st, idx) => (
-                    <Text key={st} style={styles.routineStep}>
-                      {idx + 1}. {st}
+          {ROUTINE_TEMPLATES.map(rt => {
+            const isSensitive = rt.skinType.toLowerCase().includes('nhạy cảm');
+            const badgeStyle = isSensitive
+              ? { bg: adminColors.roseBg, fg: adminColors.roseDark }
+              : getSkinTypeStyle(rt.skinType);
+            return (
+              <AdminCard key={rt.id} style={{ flex: 1, minWidth: 360, gap: 14 }}>
+                <View style={styles.quizCardTop}>
+                  <Text style={styles.sectionTitle}>{rt.title}</Text>
+                  <View style={[styles.catBadge, { backgroundColor: badgeStyle.bg }]}>
+                    <Text style={[styles.catBadgeText, { color: badgeStyle.fg }]}>
+                      {rt.skinType}
                     </Text>
-                  ))}
+                  </View>
                 </View>
-                <View style={styles.routineBox}>
-                  <Text style={styles.routineTitle}>Buổi tối (PM)</Text>
-                  {rt.stepsEvening.map((st, idx) => (
-                    <Text key={st} style={styles.routineStep}>
-                      {idx + 1}. {st}
-                    </Text>
-                  ))}
+                <View style={{ flexDirection: 'row', gap: 14 }}>
+                  <View style={styles.routineBox}>
+                    <Text style={styles.routineTitle}>Buổi sáng (AM)</Text>
+                    {rt.stepsMorning.map((st, idx) => (
+                      <Text key={st} style={styles.routineStep}>
+                        {idx + 1}. {st}
+                      </Text>
+                    ))}
+                  </View>
+                  <View style={styles.routineBox}>
+                    <Text style={styles.routineTitle}>Buổi tối (PM)</Text>
+                    {rt.stepsEvening.map((st, idx) => (
+                      <Text key={st} style={styles.routineStep}>
+                        {idx + 1}. {st}
+                      </Text>
+                    ))}
+                  </View>
                 </View>
-              </View>
-            </AdminCard>
-          ))}
+              </AdminCard>
+            );
+          })}
         </View>
       ) : null}
 

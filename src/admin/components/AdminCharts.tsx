@@ -73,6 +73,11 @@ export const ScanTrendChart: React.FC<{ data: TrendPoint[]; rangeLabel?: string 
     if (pt.scans >= safeData[peakIdx].scans) peakIdx = idx;
   });
   const peakPoint = safeData[peakIdx];
+  const avgScans = safeData.length > 0 ? totalScans / safeData.length : 0;
+  const peakDeltaPct =
+    avgScans > 0 && peakPoint && peakPoint.scans > avgScans
+      ? (((peakPoint.scans - avgScans) / avgScans) * 100).toFixed(1)
+      : null;
 
   return (
     <View style={{ width: '100%', gap: 10 }}>
@@ -171,7 +176,8 @@ export const ScanTrendChart: React.FC<{ data: TrendPoint[]; rangeLabel?: string 
       {/* Figma Footer Summary Pill Bar */}
       <View style={styles.summaryBar}>
         <Text style={styles.summaryLeft}>
-          Đỉnh điểm: Ngày {peakPoint?.label || '--'} — {peakPoint?.scans ?? 0} lượt scan
+          Đỉnh điểm kỳ: {peakPoint?.label || '--'} — {(peakPoint?.scans ?? 0).toLocaleString('vi-VN')} lượt scan
+          {peakDeltaPct ? ` (+${peakDeltaPct}% so với trung bình)` : ''}
         </Text>
         <Text style={styles.summaryRight}>
           Tổng {rangeLabel}: {totalScans.toLocaleString('vi-VN')} lượt scan
@@ -211,7 +217,20 @@ export const SkinDonutChart: React.FC<{
 
   const nonZero = coloredSlices.filter(s => s.count > 0);
   const total = nonZero.reduce((acc, s) => acc + s.count, 0) || 1;
-  let runningRatio = 0;
+  const donutSegments = nonZero.reduce<
+    { label: string; color: string; dashLength: number; offset: number; endRatio: number }[]
+  >((acc, slice) => {
+    const startRatio = acc.length > 0 ? acc[acc.length - 1].endRatio : 0;
+    const ratio = slice.count / total;
+    acc.push({
+      label: slice.label,
+      color: slice.color,
+      dashLength: Math.max(2, ratio * circumference - 2),
+      offset: -startRatio * circumference,
+      endRatio: startRatio + ratio,
+    });
+    return acc;
+  }, []);
 
   return (
     <View style={{ gap: 18 }}>
@@ -226,30 +245,28 @@ export const SkinDonutChart: React.FC<{
               strokeWidth={strokeWidth}
               fill="none"
             />
-            {nonZero.map(slice => {
-              const ratio = slice.count / total;
-              const dashLength = Math.max(2, ratio * circumference - 2);
-              const offset = -runningRatio * circumference;
-              runningRatio += ratio;
-              return (
-                <Circle
-                  key={slice.label}
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  stroke={slice.color}
-                  strokeWidth={strokeWidth}
-                  fill="none"
-                  strokeDasharray={`${dashLength} ${circumference}`}
-                  strokeDashoffset={offset}
-                  rotation="-90"
-                  origin={`${size / 2}, ${size / 2}`}
-                />
-              );
-            })}
+            {donutSegments.map(seg => (
+              <Circle
+                key={seg.label}
+                cx={size / 2}
+                cy={size / 2}
+                r={radius}
+                stroke={seg.color}
+                strokeWidth={strokeWidth}
+                fill="none"
+                strokeDasharray={`${seg.dashLength} ${circumference}`}
+                strokeDashoffset={seg.offset}
+                rotation="-90"
+                origin={`${size / 2}, ${size / 2}`}
+              />
+            ))}
           </Svg>
           <View style={styles.donutCenter}>
-            <Text style={styles.donutTotal}>{totalUsers.toLocaleString('vi-VN')}</Text>
+            <Text style={styles.donutTotal}>
+              {totalUsers >= 1000
+                ? `${(totalUsers / 1000).toFixed(1)}k`
+                : totalUsers.toLocaleString('vi-VN')}
+            </Text>
             <Text style={styles.donutCenterSub}>Hồ sơ da</Text>
           </View>
         </View>
@@ -303,7 +320,7 @@ export const SkinDonutChart: React.FC<{
 // SCREEN 03: AI CALL VOLUME & LATENCY CHART (Synced with Figma 03: Mint Bars + Dark Teal Line)
 // ============================================================================
 export const AiLatencyChart: React.FC<{
-  buckets: Array<{ hourLabel: string; count: number; avgLatencySec: number }>;
+  buckets: { hourLabel: string; count: number; avgLatencySec: number }[];
 }> = ({ buckets }) => {
   const width = 620;
   const height = 216;

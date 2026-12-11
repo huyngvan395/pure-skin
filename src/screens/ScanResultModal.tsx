@@ -33,6 +33,9 @@ export const ScanResultModal: React.FC = () => {
   } = useApp();
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const heroImgKey = `${latestScan.id}_${String(latestScan.imageUri || '')}`;
+  const [failedHeroImgKey, setFailedHeroImgKey] = useState<string | null>(null);
+  const heroImgFailed = failedHeroImgKey === heroImgKey;
   const [selectedRoutinePreview, setSelectedRoutinePreview] = useState<
     'morning' | 'night' | 'weekly'
   >('morning');
@@ -175,9 +178,14 @@ export const ScanResultModal: React.FC = () => {
         <View style={styles.scoreHero}>
           <View style={styles.avatarBorderWrapper}>
             <Image
-              source={resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)}
+              source={
+                heroImgFailed
+                  ? DEFAULT_FACE_IMAGE
+                  : resolveImageSource(latestScan.imageUri, DEFAULT_FACE_IMAGE)
+              }
               style={styles.faceResultImage}
               resizeMode="cover"
+              onError={() => setFailedHeroImgKey(heroImgKey)}
             />
             <View style={styles.scoreBadgeCircle}>
               <Text style={styles.scoreBadgeNumber}>{latestScan.overallScore}</Text>

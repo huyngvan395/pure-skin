@@ -34,7 +34,13 @@ export const AdminApp: React.FC = () => {
   const [globalSearch, setGlobalSearch] = useState('');
   const [aiHealthy, setAiHealthy] = useState(true);
   const [alertItems, setAlertItems] = useState<
-    Array<{ id: string; title: string; time: string }>
+    {
+      id: string;
+      title: string;
+      subtitle?: string;
+      time: string;
+      tone?: 'warning' | 'error' | 'success';
+    }[]
   >([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -118,11 +124,16 @@ export const AdminApp: React.FC = () => {
       setAiHealthy(services.every(s => s.healthy));
       const alerts = (aiRes.data.scans || [])
         .filter(s => s.aiStatus === 'Lỗi AI' || s.aiStatus === 'Cảnh báo')
-        .slice(0, 5)
+        .slice(0, 4)
         .map(s => ({
           id: s.id,
-          title: `${s.shortCode} · ${s.aiStatus} (${s.userName})`,
+          title:
+            s.aiStatus === 'Lỗi AI'
+              ? `${s.shortCode} · ${s.aiErrorMessage || 'Lỗi kết nối Model'}`
+              : `${s.shortCode} · Cảnh báo ảnh thiếu sáng (${s.aiConfidence}%)`,
+          subtitle: s.userName,
           time: formatRelativeTimeVi(s.createdAt),
+          tone: (s.aiStatus === 'Lỗi AI' ? 'error' : 'warning') as 'error' | 'warning',
         }));
       setAlertItems(alerts);
     })();

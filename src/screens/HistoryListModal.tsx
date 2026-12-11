@@ -12,7 +12,7 @@ import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { Header } from '../components/common/Header';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
-import { spacing, borderRadius } from '../theme/spacing';
+import { spacing } from '../theme/spacing';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { useApp } from '../store/AppContext';
@@ -174,7 +174,7 @@ export const HistoryListModal: React.FC = () => {
             <Ionicons name="calendar-outline" size={32} color={colors.text.light} style={{ marginBottom: 10 }} />
             <Text style={styles.emptyTitle}>Không có lần quét trong khoảng thời gian này</Text>
             <Text style={styles.emptyBody}>
-              Hãy chọn "Tất cả" để xem đầy đủ {scanHistory.length} lần quét đã lưu.
+              Hãy chọn &ldquo;Tất cả&rdquo; để xem đầy đủ {scanHistory.length} lần quét đã lưu.
             </Text>
             <Button
               title="Xem tất cả lần quét"

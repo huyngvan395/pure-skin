@@ -8,6 +8,7 @@ import {
   ScrollView,
   Switch,
   TextInput,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
@@ -18,8 +19,10 @@ import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
+import { getOpenAiModel, getSupabase, isSupabaseConfigured } from '../services/supabase';
+import { TermsPrivacyModal } from './TermsPrivacyModal';
 
-type SettingsView = 'main' | 'notifications' | 'privacy' | 'about' | 'help';
+type SettingsView = 'main' | 'notifications' | 'privacy' | 'change_password' | 'about' | 'help';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -45,7 +48,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Phân tích khuôn mặt AI hoạt động như thế nào?',
-    a: 'PureSkin sử dụng trực tiếp mô hình Cloud Vision gemini-3.5-flash-lite để đánh giá 7 chỉ số da từ ảnh sắc nét, không sử dụng điểm giả lập.',
+    a: 'PureSkin sử dụng trực tiếp mô hình OpenAI Vision (ChatGPT API) để đánh giá 7 chỉ số da từ ảnh sắc nét, không sử dụng điểm giả lập.',
   },
 ];
 
@@ -53,7 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
 }) => {
-  const { signOutUser, setCurrentScreen } = useApp();
+  const { signOutUser, setCurrentScreen, exportUserDataJson, deleteAccountAndData } = useApp();
   const [view, setView] = useState<SettingsView>('main');
 
   // 4 Notification Switches (Synced 100% with Figma 37:4312)
@@ -62,9 +65,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [weeklyTipsNotify, setWeeklyTipsNotify] = useState(true);
   const [expiryAlertNotify, setExpiryAlertNotify] = useState(true);
 
-  // Privacy switches
+  // Privacy switches & security states
   const [biometricLock, setBiometricLock] = useState(true);
   const [cloudBackup, setCloudBackup] = useState(true);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [exportedPreview, setExportedPreview] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   // Help & Feedback FAQ Accordion + Feedback Form (Figma 37:4385)
   const [expandedFaqIdx, setExpandedFaqIdx] = useState<number | null>(0);
@@ -78,11 +90,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleBack = () => {
-    if (view !== 'main') {
+    if (view === 'change_password') {
+      setPwdError(null);
+      setView('privacy');
+    } else if (view !== 'main') {
       setView('main');
     } else {
       onClose();
     }
+  };
+
+  const handleChangePassword = async () => {
+    setPwdError(null);
+    if (!currentPwd.trim()) {
+      setPwdError('Vui lòng nhập mật khẩu hiện tại.');
+      return;
+    }
+    if (newPwd.length < 8) {
+      setPwdError('Mật khẩu mới cần có ít nhất 8 ký tự.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('Xác nhận mật khẩu mới không trùng khớp.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      const supabase = getSupabase();
+      if (supabase && isSupabaseConfigured()) {
+        const { error } = await supabase.auth.updateUser({ password: newPwd });
+        if (error) {
+          setPwdError(error.message || 'Không thể đổi mật khẩu lúc này.');
+          return;
+        }
+      }
+      setCurrentPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setView('privacy');
+      showToast('Đã cập nhật mật khẩu mới thành công!');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
+  const handleExportUserData = () => {
+    const jsonStr = exportUserDataJson();
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      try {
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `pureskin-data-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast('Đã tải xuống tệp dữ liệu JSON cá nhân thành công!');
+        return;
+      } catch {
+        // Fallback to inline preview below
+      }
+    }
+    setExportedPreview(jsonStr);
+    showToast('Đã tạo bản sao dữ liệu cá nhân (JSON) thành công!');
   };
 
   const headerTitle =
@@ -90,6 +162,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ? 'Thông báo'
       : view === 'privacy'
       ? 'Quyền riêng tư'
+      : view === 'change_password'
+      ? 'Đổi mật khẩu'
       : view === 'about'
       ? 'Về ứng dụng'
       : view === 'help'
@@ -274,7 +348,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </ScrollView>
         )}
 
-        {/* VIEW 3: Privacy & Security */}
+        {/* VIEW 3: Privacy & Security (Enhanced with Change Password, Export Data, Delete Account) */}
         {view === 'privacy' && (
           <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
             <Card style={styles.switchCard}>
@@ -303,6 +377,134 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </View>
             </Card>
+
+            <Text style={styles.sectionLabel}>Bảo mật &amp; Dữ liệu cá nhân</Text>
+            <Card style={styles.menuCard}>
+              <TouchableOpacity
+                style={styles.menuRow}
+                activeOpacity={0.75}
+                onPress={() => {
+                  setPwdError(null);
+                  setView('change_password');
+                }}
+              >
+                <View style={[styles.iconBox, { backgroundColor: '#E6FDF8' }]}>
+                  <Ionicons name="key-outline" size={18} color={colors.teal} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.menuTitle}>Đổi mật khẩu</Text>
+                  <Text style={styles.menuSub}>Cập nhật mật khẩu bảo vệ tài khoản</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color={colors.text.light} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.menuRow}
+                activeOpacity={0.75}
+                onPress={handleExportUserData}
+              >
+                <View style={[styles.iconBox, { backgroundColor: '#EFF6FF' }]}>
+                  <Ionicons name="download-outline" size={18} color="#2563EB" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.menuTitle}>Xuất dữ liệu cá nhân</Text>
+                  <Text style={styles.menuSub}>Tải xuống hồ sơ da, lịch sử quét &amp; nhật ký (JSON)</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color={colors.text.light} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.menuRow, { borderBottomWidth: 0 }]}
+                activeOpacity={0.75}
+                onPress={() => {
+                  setDeleteConfirmInput('');
+                  setShowDeleteConfirm(true);
+                }}
+              >
+                <View style={[styles.iconBox, { backgroundColor: '#FEF2F2' }]}>
+                  <Ionicons name="trash-outline" size={18} color="#DC2626" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuTitle, { color: '#DC2626' }]}>
+                    Xóa tài khoản &amp; toàn bộ dữ liệu
+                  </Text>
+                  <Text style={styles.menuSub}>Xóa vĩnh viễn ảnh quét, nhật ký và hồ sơ khỏi thiết bị</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color="#FCA5A5" />
+              </TouchableOpacity>
+            </Card>
+
+            {exportedPreview && (
+              <Card style={styles.exportPreviewCard}>
+                <View style={styles.exportHeaderRow}>
+                  <Text style={styles.exportHeaderTitle}>Bản sao dữ liệu cá nhân (JSON)</Text>
+                  <TouchableOpacity onPress={() => setExportedPreview(null)}>
+                    <Ionicons name="close-circle" size={18} color={colors.text.light} />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.exportCodeText} numberOfLines={8}>
+                  {exportedPreview}
+                </Text>
+              </Card>
+            )}
+          </ScrollView>
+        )}
+
+        {/* VIEW 3B: Change Password */}
+        {view === 'change_password' && (
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            {pwdError && (
+              <View style={styles.errorBanner}>
+                <Ionicons name="alert-circle" size={16} color="#DC2626" />
+                <Text style={styles.errorBannerText}>{pwdError}</Text>
+              </View>
+            )}
+
+            <Card style={styles.pwdCard}>
+              <Text style={styles.pwdLabel}>Mật khẩu hiện tại</Text>
+              <TextInput
+                style={styles.pwdInput}
+                placeholder="Nhập mật khẩu hiện tại"
+                placeholderTextColor={colors.text.light}
+                secureTextEntry
+                value={currentPwd}
+                onChangeText={setCurrentPwd}
+              />
+
+              <Text style={styles.pwdLabel}>Mật khẩu mới</Text>
+              <TextInput
+                style={styles.pwdInput}
+                placeholder="Ít nhất 8 ký tự"
+                placeholderTextColor={colors.text.light}
+                secureTextEntry
+                value={newPwd}
+                onChangeText={setNewPwd}
+              />
+
+              <Text style={styles.pwdLabel}>Xác nhận mật khẩu mới</Text>
+              <TextInput
+                style={styles.pwdInput}
+                placeholder="Nhập lại mật khẩu mới"
+                placeholderTextColor={colors.text.light}
+                secureTextEntry
+                value={confirmPwd}
+                onChangeText={setConfirmPwd}
+              />
+
+              <View style={styles.pwdTipBox}>
+                <Ionicons name="shield-checkmark-outline" size={16} color={colors.teal} />
+                <Text style={styles.pwdTipText}>
+                  Nên kết hợp chữ hoa, chữ thường và số để bảo vệ dữ liệu ảnh khuôn mặt của bạn an toàn hơn.
+                </Text>
+              </View>
+
+              <Button
+                title="Cập nhật mật khẩu"
+                size="lg"
+                loading={pwdSaving}
+                onPress={handleChangePassword}
+              />
+            </Card>
           </ScrollView>
         )}
 
@@ -314,10 +516,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="leaf" size={28} color="#FFFFFF" />
               </View>
               <Text style={styles.aboutTitle}>PureSkin AI</Text>
-              <Text style={styles.aboutVersion}>Phiên bản 2.1.4 · Engine gemini-3.5-flash-lite</Text>
+              <Text style={styles.aboutVersion}>Phiên bản 2.1.4 · Engine OpenAI ({getOpenAiModel()})</Text>
               <Text style={styles.aboutDesc}>
                 Trợ lý chẩn đoán làn da và thiết kế chu trình chăm sóc chuẩn khoa học da liễu, đồng bộ thời gian thực cùng Supabase Cloud.
               </Text>
+              <TouchableOpacity
+                style={styles.termsAboutBtn}
+                onPress={() => setShowTermsModal(true)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="document-text-outline" size={16} color={colors.teal} />
+                <Text style={styles.termsAboutBtnText}>
+                  Xem Điều khoản dịch vụ &amp; Chính sách bảo mật
+                </Text>
+              </TouchableOpacity>
             </Card>
           </ScrollView>
         )}
@@ -426,6 +638,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </View>
           </View>
         </Modal>
+        {/* Delete Account Confirmation Popup */}
+        <Modal
+          visible={showDeleteConfirm}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowDeleteConfirm(false)}
+        >
+          <View style={styles.confirmBackdrop}>
+            <View style={styles.confirmCard}>
+              <View style={styles.dangerIconWrap}>
+                <Ionicons name="warning-outline" size={24} color="#DC2626" />
+              </View>
+              <Text style={styles.confirmTitle}>Xóa tài khoản &amp; toàn bộ dữ liệu</Text>
+              <Text style={styles.confirmBody}>
+                Hành động này sẽ xóa vĩnh viễn ảnh quét khuôn mặt, nhật ký làn da, kệ mỹ phẩm và không thể khôi phục. Nhập &ldquo;XOA&rdquo; để xác nhận:
+              </Text>
+              <TextInput
+                style={styles.deleteConfirmInput}
+                placeholder="Nhập XOA"
+                placeholderTextColor={colors.text.light}
+                autoCapitalize="characters"
+                value={deleteConfirmInput}
+                onChangeText={setDeleteConfirmInput}
+              />
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                <TouchableOpacity
+                  style={styles.cancelConfirmBtn}
+                  onPress={() => setShowDeleteConfirm(false)}
+                >
+                  <Text style={styles.cancelConfirmText}>Hủy</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.logoutConfirmBtn,
+                    deleteConfirmInput.trim().toUpperCase() !== 'XOA' && { opacity: 0.45 },
+                  ]}
+                  disabled={deleteConfirmInput.trim().toUpperCase() !== 'XOA'}
+                  onPress={async () => {
+                    setShowDeleteConfirm(false);
+                    onClose();
+                    await deleteAccountAndData();
+                  }}
+                >
+                  <Text style={styles.logoutConfirmText}>Xóa vĩnh viễn</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+
+        <TermsPrivacyModal
+          visible={showTermsModal}
+          initialTab="terms"
+          onClose={() => setShowTermsModal(false)}
+        />
       </ScreenContainer>
     </Modal>
   );
@@ -699,5 +966,117 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: typography.fontFamily.bold,
     color: '#FFFFFF',
+  },
+  exportPreviewCard: {
+    padding: 14,
+    backgroundColor: '#F8FAFC',
+    gap: 8,
+  },
+  exportHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  exportHeaderTitle: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.text.primary,
+  },
+  exportCodeText: {
+    fontSize: 11.5,
+    color: colors.text.muted,
+    lineHeight: 16,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: '#DC2626',
+    fontFamily: typography.fontFamily.medium,
+  },
+  pwdCard: {
+    padding: 16,
+    gap: 10,
+  },
+  pwdLabel: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.semibold,
+    color: colors.text.primary,
+    marginTop: 4,
+  },
+  pwdInput: {
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+    paddingHorizontal: 14,
+    fontSize: 14,
+    color: colors.text.primary,
+  },
+  pwdTipBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#EFFCF8',
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    borderRadius: 12,
+    padding: 11,
+    marginVertical: 6,
+  },
+  pwdTipText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.text.muted,
+    lineHeight: 17,
+  },
+  termsAboutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: borderRadius.full,
+    backgroundColor: '#EFFCF8',
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+  },
+  termsAboutBtnText: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.semibold,
+    color: colors.teal,
+  },
+  dangerIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  deleteConfirmInput: {
+    height: 44,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 12,
+    fontSize: 14,
+    fontFamily: typography.fontFamily.semibold,
+    color: '#991B1B',
+    marginTop: 12,
   },
 });

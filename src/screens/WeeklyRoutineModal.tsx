@@ -33,7 +33,7 @@ export const WeeklyRoutineModal: React.FC<WeeklyRoutineModalProps> = ({
   const { routines, toggleRoutineStep } = useApp();
   const weekly = routines.find(r => r.type === 'weekly') || routines[2] || routines[0];
 
-  const today = new Date();
+  const today = useMemo(() => new Date(), []);
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(today.getDay());
 
   // Build 7-day strip starting from Sunday of current week (matching Figma 35:1014)
@@ -53,7 +53,7 @@ export const WeeklyRoutineModal: React.FC<WeeklyRoutineModalProps> = ({
         hasTreatment,
       };
     });
-  }, []);
+  }, [today]);
 
   const completedCount = weekly.steps.filter(s => s.completed).length;
 

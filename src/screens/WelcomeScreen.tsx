@@ -58,7 +58,7 @@ export const WelcomeScreen: React.FC = () => {
         <View style={styles.actionContainer}>
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => setCurrentScreen('quiz')}
+            onPress={() => setCurrentScreen('register')}
             style={styles.startButton}
           >
             <Text style={styles.startButtonText}>Bắt đầu</Text>

@@ -46,4 +46,4 @@ Docs: https://docs.expo.dev/eas/index.md
   - Page Web Admin: `Admin Dashboard` (`2485:2316`)
 - **Báo cáo đối chiếu hiện tại:** Đọc `AUDIT_FIGMA_VS_APP.md` trước khi sửa bất kỳ màn hình nào.
 - **Design Tokens:** Primary Mint `#55DBBA`, Teal `#0D9488`, Soft Mint `#E6FDF8`, Canvas `#F8FAFC`, Text `#111827`, Font `Inter`.
-- **AI Model:** Dùng `gemini-3.5-flash-lite` (cloud-only, không fallback điểm giả).
+- **AI Model:** Dùng OpenAI ChatGPT API (`gpt-4o-mini` mặc định, có thể nâng lên `gpt-4o` qua `EXPO_PUBLIC_OPENAI_MODEL`, cloud-only, không fallback điểm giả).

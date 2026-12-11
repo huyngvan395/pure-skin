@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   StyleSheet,
@@ -28,12 +28,13 @@ export const EditNotePopupModal: React.FC<EditNotePopupModalProps> = ({
   onSave,
 }) => {
   const [noteText, setNoteText] = useState(initialNote);
-
-  useEffect(() => {
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setNoteText(initialNote || '');
     }
-  }, [visible, initialNote]);
+  }
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
