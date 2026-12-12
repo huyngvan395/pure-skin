@@ -10,6 +10,8 @@ import {
   FaceRegionObservations,
   RoutineImportAnalysisResult,
   ShelfAiAnalysisResult,
+  GeneratedBuilderRoutineResult,
+  RoutineBuilderReviewResult,
 } from '../types';
 import { SHELF_PRODUCTS } from '../constants/mockData';
 import { getOpenAiApiKey, getOpenAiModel, isOpenAiConfigured } from './supabase';
@@ -2048,4 +2050,481 @@ ${shelfList}`;
       ? parsed.safeOrderNight.map((s: unknown) => String(s)).filter(Boolean)
       : [],
   };
+};
+
+// ============================================================================
+// 5. ROUTINE BUILDER: AI PERSONALIZED GENERATOR & COMPATIBILITY REVIEWER
+// ============================================================================
+const ROUTINE_BUILDER_STEP_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string', description: 'Short step name in Vietnamese (e.g. Sữa rửa mặt dịu nhẹ, Serum Niacinamide 10%)' },
+    category: { type: 'string', description: 'Concise function in Vietnamese (e.g. Làm sạch, Kiểm soát dầu & Mụn)' },
+    productName: { type: 'string', description: 'Specific real-world skincare product name fitting the chosen budget' },
+    productBrand: { type: 'string', description: 'Brand name (e.g. CeraVe, La Roche-Posay, Simple, Skin1004)' },
+    productPrice: { type: 'string', description: 'Estimated VND price (e.g. 245.000đ)' },
+    durationMinutes: { type: 'integer', description: 'Realistic duration in minutes (1 to 4)' },
+    description: { type: 'string', description: 'Why this step fits the user skin profile, goal, and budget' },
+    instructions: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '2-3 concise usage instructions in Vietnamese',
+    },
+    tips: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '1-2 dermatologist tips in Vietnamese',
+    },
+    activeIngredients: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string' },
+          percentage: { type: 'string' },
+          note: { type: 'string' },
+        },
+        required: ['name', 'percentage', 'note'],
+      },
+    },
+  },
+  required: [
+    'name',
+    'category',
+    'productName',
+    'productBrand',
+    'productPrice',
+    'durationMinutes',
+    'description',
+    'instructions',
+    'tips',
+    'activeIngredients',
+  ],
+};
+
+const ROUTINE_BUILDER_GENERATE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    aiTip: {
+      type: 'string',
+      description: '1-2 concise dermatologist tips tailored to the user skin profile, goal, and budget.',
+    },
+    estimatedMonthlyCost: {
+      type: 'string',
+      description: 'Estimated total or monthly cost range in VND strictly matching chosen budget tier.',
+    },
+    morningSteps: {
+      type: 'array',
+      items: ROUTINE_BUILDER_STEP_SCHEMA,
+      description: '4 to 5 morning routine steps in exact layering order (ending with broad-spectrum sunscreen SPF 50+).',
+    },
+    nightSteps: {
+      type: 'array',
+      items: ROUTINE_BUILDER_STEP_SCHEMA,
+      description: '4 to 5 night routine steps in exact layering order (cleansing, treatment active, barrier recovery).',
+    },
+  },
+  required: ['aiTip', 'estimatedMonthlyCost', 'morningSteps', 'nightSteps'],
+};
+
+const ROUTINE_BUILDER_REVIEW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    compatibilityScore: {
+      type: 'integer',
+      description: 'Honest biological compatibility score from 0 to 100 based on skin type, sensitivity, goal, active conflicts, and missing essentials.',
+    },
+    estimatedMinutesPerDay: {
+      type: 'integer',
+      description: 'Total realistic daily minutes across morning and night routines.',
+    },
+    headline: {
+      type: 'string',
+      description: 'Short Vietnamese review title (e.g. Chu trình tương thích tốt, Cần điều chỉnh nhẹ hoạt chất).',
+    },
+    verdictSummary: {
+      type: 'string',
+      description: '1-2 sentences summarizing overall suitability, safety, and effectiveness for this specific user.',
+    },
+    morningSummary: {
+      type: 'string',
+      description: 'Concise Vietnamese summary referencing the ACTUAL morning steps/products chosen.',
+    },
+    nightSummary: {
+      type: 'string',
+      description: 'Concise Vietnamese summary referencing the ACTUAL night steps/products chosen.',
+    },
+    estimatedMonthlyCost: {
+      type: 'string',
+      description: 'Realistic estimated monthly spend in VND for these products.',
+    },
+    warnings: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'List of real ingredient conflicts, wrong time-of-day usage (e.g. Retinol in morning), or missing essentials (e.g. no sunscreen). Empty array if none.',
+    },
+    recommendations: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '2-3 practical dermatological tips to maximize results safely.',
+    },
+  },
+  required: [
+    'compatibilityScore',
+    'estimatedMinutesPerDay',
+    'headline',
+    'verdictSummary',
+    'morningSummary',
+    'nightSummary',
+    'estimatedMonthlyCost',
+    'warnings',
+    'recommendations',
+  ],
+};
+
+export const generateCustomRoutineWithAI = async (params: {
+  goalId: string;
+  goalLabel: string;
+  budgetId: string;
+  budgetLabel: string;
+  budgetRange: string;
+  userProfile: UserProfile;
+  latestScan?: ScanResult;
+  hasCompletedRealScan?: boolean;
+  catalogProducts?: ProductItem[];
+}): Promise<GeneratedBuilderRoutineResult> => {
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error(
+      'Chưa cấu hình EXPO_PUBLIC_OPENAI_API_KEY để AI thiết kế chu trình cá nhân hóa.'
+    );
+  }
+
+  const catalogSample = (params.catalogProducts || [])
+    .slice(0, 12)
+    .map(p => `- ${p.brand} ${p.name} (${p.price}, ${p.stepType || p.category})`)
+    .join('\n');
+
+  const scanContext =
+    params.hasCompletedRealScan && params.latestScan
+      ? `Lần quét khuôn mặt gần nhất: Điểm ${params.latestScan.overallScore}/100, Loại da quét được: ${params.latestScan.detectedSkinType || params.userProfile.skinType}, Độ ẩm ${params.latestScan.metrics.hydration.score}%, Lỗ chân lông ${params.latestScan.metrics.pores.score}%, Độ dịu da ${params.latestScan.metrics.redness.score}%, Sắc tố ${params.latestScan.metrics.pigmentation.score}%, Nếp nhăn ${params.latestScan.metrics.wrinkles.score}%.`
+      : 'Người dùng chưa có lần quét khuôn mặt gần đây, hãy căn cứ vào hồ sơ da.';
+
+  const prompt = `Bạn là bác sĩ da liễu AI của PureSkin. Hãy thiết kế một chu trình chăm sóc da Sáng và Tối THỰC TẾ, CÁ NHÂN HÓA 100% bằng tiếng Việt có dấu chuẩn dựa đúng vào thông tin sau:
+
+- Mục tiêu chính người dùng chọn: ${params.goalLabel} (${params.goalId})
+- Ngân sách người dùng chọn: ${params.budgetLabel} (${params.budgetRange})
+- Hồ sơ da: Loại da "${params.userProfile.skinType}", Vấn đề: ${(params.userProfile.concerns || []).join(', ') || 'Chưa rõ'}, Mức độ nhạy cảm: ${params.userProfile.sensitivity || 'Trung bình'}, Lối sống: ${(params.userProfile.lifestyle || []).join(', ') || 'Bình thường'}.
+- ${scanContext}
+${catalogSample ? `\nDanh mục sản phẩm tham khảo có sẵn (ưu tiên dùng nếu hợp mục tiêu & ngân sách):\n${catalogSample}` : ''}
+
+Yêu cầu bắt buộc:
+1. Sản phẩm gợi ý PHẢI có thật trên thị trường Việt Nam và đúng phân khúc ngân sách "${params.budgetRange}":
+   - Nếu "< 500k": chọn hãng bình dân tối giản (Simple, Cetaphil, Senka, Cocoon, Hada Labo, Garnier, The Ordinary...) và gói gọn 3-4 bước thiết yếu.
+   - Nếu "500k - 1.5tr": chọn dược mỹ phẩm tầm trung (CeraVe, La Roche-Posay, Klairs, Skin1004, Neutrogena, Bioderma, Paula's Choice mini...).
+   - Nếu "> 1.5tr": chọn dược mỹ phẩm cao cấp chuyên sâu (Obagi, SkinCeuticals, Paula's Choice full-size, Estée Lauder, SVR, Bioderma...).
+2. Không bao giờ đặt Retinol hoặc AHA nồng độ cao vào Buổi sáng; luôn có Kem chống nắng SPF 50+ ở bước cuối Buổi sáng.
+3. Không xung đột hoạt chất giữa các bước trong cùng một buổi.
+4. Mỗi bước ghi durationMinutes thực tế (1-3 phút).`;
+
+  const { response: res, rawErrorBody } = await fetchOpenAiWithRetry(apiKey, {
+    model: activeModel,
+    temperature: 0.25,
+    messages: [{ role: 'user', content: prompt }],
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'routine_builder_generate',
+        strict: true,
+        schema: ROUTINE_BUILDER_GENERATE_SCHEMA,
+      },
+    },
+  });
+
+  if (!res.ok) {
+    console.error('[PureSkin AI Builder Generate] HTTP error:', res.status, rawErrorBody.slice(0, 400));
+    if (res.status === 429 && rawErrorBody.toLowerCase().includes('insufficient_quota')) {
+      throw new Error('Tài khoản OpenAI API đã hết credit. Vui lòng nạp thêm hạn mức tại platform.openai.com.');
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Khóa EXPO_PUBLIC_OPENAI_API_KEY không hợp lệ. Vui lòng kiểm tra lại file .env.');
+    }
+    throw new Error(`Không thể tạo chu trình bằng AI (HTTP ${res.status}). Vui lòng thử lại.`);
+  }
+
+  const data = await res.json();
+  const { content: rawText } = extractOpenAiMessage(data);
+  if (!rawText) {
+    throw new Error('AI không trả về cấu trúc chu trình. Vui lòng thử lại.');
+  }
+
+  const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+
+  const mapStep = (s: any, idx: number, prefix: string): RoutineStep => ({
+    id: `${prefix}_${Date.now()}_${idx + 1}`,
+    order: idx + 1,
+    name: String(s?.name || `Bước ${idx + 1}`).trim(),
+    category: String(s?.category || 'Chăm sóc da').trim(),
+    completed: false,
+    durationMinutes: Math.max(1, Math.min(5, Math.round(Number(s?.durationMinutes) || 2))),
+    productName: String(s?.productName || '').trim() || undefined,
+    productBrand: String(s?.productBrand || '').trim() || undefined,
+    productPrice: String(s?.productPrice || '').trim() || undefined,
+    description: String(s?.description || '').trim() || undefined,
+    recommendedProduct: s?.productBrand && s?.productName
+      ? `${String(s.productBrand).trim()} ${String(s.productName).trim()}`
+      : String(s?.productName || '').trim() || undefined,
+    instructions: Array.isArray(s?.instructions)
+      ? s.instructions.map((x: unknown) => String(x)).filter(Boolean)
+      : [],
+    tips: Array.isArray(s?.tips)
+      ? s.tips.map((x: unknown) => String(x)).filter(Boolean)
+      : [],
+    activeIngredients: Array.isArray(s?.activeIngredients)
+      ? s.activeIngredients.map((a: any) => ({
+          name: String(a?.name || ''),
+          percentage: String(a?.percentage || ''),
+          note: String(a?.note || ''),
+        }))
+      : [],
+  });
+
+  const morningSteps = Array.isArray(parsed.morningSteps)
+    ? parsed.morningSteps.map((s: any, idx: number) => mapStep(s, idx, 'ai_m'))
+    : [];
+  const nightSteps = Array.isArray(parsed.nightSteps)
+    ? parsed.nightSteps.map((s: any, idx: number) => mapStep(s, idx, 'ai_n'))
+    : [];
+
+  if (morningSteps.length === 0 || nightSteps.length === 0) {
+    throw new Error('AI trả về chu trình chưa đầy đủ Sáng/Tối. Vui lòng thử tạo lại.');
+  }
+
+  return {
+    aiTip: String(parsed.aiTip || '').trim(),
+    estimatedMonthlyCost: String(parsed.estimatedMonthlyCost || params.budgetRange).trim(),
+    morningSteps,
+    nightSteps,
+  };
+};
+
+export const reviewCustomRoutineWithAI = async (params: {
+  goalLabel: string;
+  budgetRange: string;
+  selectedActiveTitle: string;
+  morningSteps: RoutineStep[];
+  nightSteps: RoutineStep[];
+  userProfile: UserProfile;
+  latestScan?: ScanResult;
+  hasCompletedRealScan?: boolean;
+}): Promise<RoutineBuilderReviewResult> => {
+  const apiKey = getOpenAiApiKey();
+  const activeModel = getOpenAiModel();
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error(
+      'Chưa cấu hình EXPO_PUBLIC_OPENAI_API_KEY để AI thẩm định chu trình.'
+    );
+  }
+
+  const morningText = params.morningSteps
+    .map(
+      (s, i) =>
+        `${i + 1}. ${s.name} (${s.category}) — SP: ${s.productBrand ? `${s.productBrand} ` : ''}${s.productName || 'Chưa rõ'} · ${s.durationMinutes} phút`
+    )
+    .join('\n');
+  const nightText = params.nightSteps
+    .map(
+      (s, i) =>
+        `${i + 1}. ${s.name} (${s.category}) — SP: ${s.productBrand ? `${s.productBrand} ` : ''}${s.productName || 'Chưa rõ'} · ${s.durationMinutes} phút`
+    )
+    .join('\n');
+
+  const exactMinutes =
+    params.morningSteps.reduce((acc, s) => acc + (s.durationMinutes || 2), 0) +
+    params.nightSteps.reduce((acc, s) => acc + (s.durationMinutes || 2), 0);
+
+  const scanInfo =
+    params.hasCompletedRealScan && params.latestScan
+      ? `Điểm da gần nhất: ${params.latestScan.overallScore}/100 (${params.latestScan.detectedSkinType || params.userProfile.skinType}).`
+      : `Hồ sơ da: ${params.userProfile.skinType}.`;
+
+  const prompt = `Bạn là bác sĩ da liễu AI của PureSkin. Hãy thẩm định nghiêm túc, khách quan (KHÔNG chấm điểm ảo cố định) chu trình người dùng vừa tự lắp ghép:
+
+- Mục tiêu: ${params.goalLabel} | Ngân sách: ${params.budgetRange}
+- Hoạt chất trọng tâm người dùng chọn ở Bước 4: ${params.selectedActiveTitle}
+- ${scanInfo} Vấn đề da: ${(params.userProfile.concerns || []).join(', ') || 'Chưa rõ'} | Nhạy cảm: ${params.userProfile.sensitivity || 'Trung bình'}.
+- Tổng thời gian thực tế cộng từ các bước: ${exactMinutes} phút/ngày.
+
+CHU TRÌNH BUỔI SÁNG (${params.morningSteps.length} bước):
+${morningText}
+
+CHU TRÌNH BUỔI TỐI (${params.nightSteps.length} bước):
+${nightText}
+
+Tiêu chí chấm điểm compatibilityScore (0-100) khách quan:
+- Trừ điểm rõ ràng nếu thiếu bước thiết yếu (không có Kem chống nắng buổi sáng, thiếu sữa rửa mặt, thiếu dưỡng ẩm).
+- Trừ điểm mạnh và ghi rõ vào warnings nếu có xung đột hoạt chất (VD: Retinol + BHA/AHA dùng chung buổi tối, hoặc Retinol đặt vào buổi sáng, hoặc hoạt chất mạnh trên da nhạy cảm Cao).
+- morningSummary & nightSummary PHẢI phản ánh ĐÚNG tên sản phẩm/hoạt chất thực tế trong danh sách trên.
+- Trả về 100% tiếng Việt có dấu chuẩn.`;
+
+  const { response: res, rawErrorBody } = await fetchOpenAiWithRetry(apiKey, {
+    model: activeModel,
+    temperature: 0.2,
+    messages: [{ role: 'user', content: prompt }],
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'routine_builder_review',
+        strict: true,
+        schema: ROUTINE_BUILDER_REVIEW_SCHEMA,
+      },
+    },
+  });
+
+  if (!res.ok) {
+    console.error('[PureSkin AI Builder Review] HTTP error:', res.status, rawErrorBody.slice(0, 400));
+    if (res.status === 429 && rawErrorBody.toLowerCase().includes('insufficient_quota')) {
+      throw new Error('Tài khoản OpenAI API đã hết credit. Vui lòng nạp thêm hạn mức tại platform.openai.com.');
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Khóa EXPO_PUBLIC_OPENAI_API_KEY không hợp lệ. Vui lòng kiểm tra lại file .env.');
+    }
+    throw new Error(`Không thể đánh giá chu trình bằng AI (HTTP ${res.status}). Vui lòng thử lại.`);
+  }
+
+  const data = await res.json();
+  const { content: rawText } = extractOpenAiMessage(data);
+  if (!rawText) {
+    throw new Error('AI không trả về kết quả đánh giá. Vui lòng thử lại.');
+  }
+
+  const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+
+  return {
+    compatibilityScore: Math.max(0, Math.min(100, Math.round(Number(parsed.compatibilityScore) || 0))),
+    estimatedMinutesPerDay: Math.max(
+      1,
+      Math.round(Number(parsed.estimatedMinutesPerDay) || exactMinutes)
+    ),
+    headline: String(parsed.headline || 'AI đã phân tích xong').trim(),
+    verdictSummary: String(parsed.verdictSummary || '').trim(),
+    morningSummary: String(parsed.morningSummary || '').trim(),
+    nightSummary: String(parsed.nightSummary || '').trim(),
+    estimatedMonthlyCost: String(parsed.estimatedMonthlyCost || params.budgetRange).trim(),
+    warnings: Array.isArray(parsed.warnings)
+      ? parsed.warnings.map((w: unknown) => String(w)).filter(Boolean)
+      : [],
+    recommendations: Array.isArray(parsed.recommendations)
+      ? parsed.recommendations.map((r: unknown) => String(r)).filter(Boolean)
+      : [],
+  };
+};
+
+// ============================================================================
+// 6. VOICE-TO-TEXT TRANSCRIPTION (OpenAI Audio Transcriptions API — Mobile & Web)
+// ============================================================================
+const OPENAI_TRANSCRIPTION_ENDPOINT = 'https://api.openai.com/v1/audio/transcriptions';
+const SKINCARE_VOICE_PROMPT =
+  'PureSkin, chăm sóc da, da dầu, da khô, da nhạy cảm, da hỗn hợp, mụn ẩn, mụn viêm, lỗ chân lông to, BHA, AHA, Retinol, Niacinamide, Vitamin C, Hyaluronic Acid, Ceramide, Panthenol B5, kem chống nắng SPF 50+, tẩy trang, sữa rửa mặt, toner, serum, La Roche-Posay, CeraVe, Paula’s Choice, The Ordinary, Bioderma, Skin1004.';
+
+export const transcribeVoiceWithAI = async (params: {
+  uri?: string | null;
+  blob?: Blob | null;
+  mimeType?: string;
+  fileName?: string;
+}): Promise<string> => {
+  const apiKey = getOpenAiApiKey();
+  if (!isOpenAiConfigured() || !apiKey || apiKey.length <= 10) {
+    throw new Error(
+      'Chưa cấu hình EXPO_PUBLIC_OPENAI_API_KEY để nhận diện giọng nói bằng AI.'
+    );
+  }
+
+  if (!params.blob && !params.uri) {
+    throw new Error('Không tìm thấy tệp ghi âm. Vui lòng thử thu âm lại.');
+  }
+
+  const resolvedMime = params.mimeType || (params.blob ? params.blob.type || 'audio/webm' : 'audio/m4a');
+  const ext = resolvedMime.includes('webm')
+    ? 'webm'
+    : resolvedMime.includes('wav')
+    ? 'wav'
+    : resolvedMime.includes('ogg')
+    ? 'ogg'
+    : resolvedMime.includes('mp3') || resolvedMime.includes('mpeg')
+    ? 'mp3'
+    : resolvedMime.includes('mp4')
+    ? 'mp4'
+    : 'm4a';
+  const resolvedName = params.fileName || `pureskin_voice_${Date.now()}.${ext}`;
+
+  const modelsToTry = ['gpt-4o-mini-transcribe', 'whisper-1'];
+  let lastStatus = 0;
+  let lastErrBody = '';
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const form = new FormData();
+
+    if (params.blob) {
+      form.append('file', params.blob, resolvedName);
+    } else if (params.uri) {
+      form.append('file', {
+        uri: params.uri,
+        name: resolvedName,
+        type: resolvedMime,
+      } as any);
+    }
+
+    form.append('model', model);
+    form.append('language', 'vi');
+    form.append('response_format', 'json');
+    form.append('prompt', SKINCARE_VOICE_PROMPT);
+
+    const res = await fetch(OPENAI_TRANSCRIPTION_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: form,
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const transcript = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!transcript) {
+        throw new Error(
+          'Không nghe rõ lời nói trong đoạn ghi âm. Vui lòng nói gần micro và thử lại.'
+        );
+      }
+      return transcript;
+    }
+
+    lastStatus = res.status;
+    lastErrBody = await res.text().catch(() => '');
+
+    const isModelUnavailable =
+      (res.status === 400 || res.status === 404) &&
+      (lastErrBody.toLowerCase().includes('model') || lastErrBody.toLowerCase().includes('not found'));
+
+    if (!isModelUnavailable || i === modelsToTry.length - 1) {
+      break;
+    }
+  }
+
+  console.error('[PureSkin AI Voice] HTTP error:', lastStatus, lastErrBody.slice(0, 400));
+  if (lastStatus === 429 && lastErrBody.toLowerCase().includes('insufficient_quota')) {
+    throw new Error('Tài khoản OpenAI API đã hết credit. Vui lòng nạp thêm hạn mức tại platform.openai.com.');
+  }
+  if (lastStatus === 401 || lastStatus === 403) {
+    throw new Error('Khóa EXPO_PUBLIC_OPENAI_API_KEY không hợp lệ. Vui lòng kiểm tra lại file .env.');
+  }
+  throw new Error(
+    `Không thể chuyển giọng nói thành văn bản (HTTP ${lastStatus || 'network'}). Vui lòng thử lại.`
+  );
 };

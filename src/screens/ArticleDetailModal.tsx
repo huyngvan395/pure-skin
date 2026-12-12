@@ -1,13 +1,13 @@
-import React from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  Image, 
-  ScrollView, 
-  TouchableOpacity, 
-  Modal, 
-  Share 
+import React, { useMemo, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Image,
+  ScrollView,
+  TouchableOpacity,
+  Modal,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
@@ -16,14 +16,37 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { shadows } from '../theme/shadows';
 import { useApp } from '../store/AppContext';
+import { Article } from '../types';
 import { resolveImageSource } from '../utils/imageSource';
 
 export const ArticleDetailModal: React.FC = () => {
-  const { selectedArticle, setSelectedArticle, bookmarkedArticleIds, toggleBookmark } = useApp();
+  const {
+    articles,
+    selectedArticle,
+    setSelectedArticle,
+    bookmarkedArticleIds,
+    toggleBookmark,
+  } = useApp();
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  const relatedArticles = useMemo<Article[]>(() => {
+    if (!selectedArticle) return [];
+    const others = articles.filter(a => a.id !== selectedArticle.id);
+    const sameCat = others.filter(a => a.category === selectedArticle.category);
+    const diffCat = others.filter(a => a.category !== selectedArticle.category);
+    return [...sameCat, ...diffCat].slice(0, 2);
+  }, [articles, selectedArticle]);
 
   if (!selectedArticle) return null;
 
   const isBookmarked = bookmarkedArticleIds.includes(selectedArticle.id);
+
+  const handleOpenRelated = (article: Article) => {
+    setSelectedArticle(article);
+    setTimeout(() => {
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+    }, 40);
+  };
 
   const handleShare = async () => {
     try {
@@ -89,7 +112,11 @@ export const ArticleDetailModal: React.FC = () => {
         </View>
 
         {/* Continuous Scrollable Article (Figma 63:4, height 3226px) */}
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          ref={scrollViewRef}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Hero Image */}
           {(() => {
             const heroSource = resolveImageSource(selectedArticle.image);
@@ -139,68 +166,123 @@ export const ArticleDetailModal: React.FC = () => {
             {selectedArticle.summary}
           </Text>
 
-          <Text style={styles.bodyParagraph}>
-            Xây dựng chu trình dưỡng da hiệu quả không hề phức tạp. Với kiến thức và sản phẩm phù hợp, bạn hoàn toàn có thể sở hữu làn da khỏe mạnh, rạng rỡ giúp bạn tự tin mỗi ngày.
-          </Text>
+          {selectedArticle.id === 'art_1' ? (
+            <>
+              <Text style={styles.bodyParagraph}>
+                Xây dựng chu trình dưỡng da hiệu quả không hề phức tạp. Với kiến thức và sản phẩm phù hợp, bạn hoàn toàn có thể sở hữu làn da khỏe mạnh, rạng rỡ giúp bạn tự tin mỗi ngày.
+              </Text>
 
-          {/* Section 1: Hiểu về loại da của bạn */}
-          <Text style={styles.sectionHeading}>Hiểu về loại da của bạn</Text>
-          <Text style={styles.bodyParagraph}>
-            Bước đầu tiên để xây dựng chu trình hoàn hảo là hiểu loại da của mình. Có 5 nhóm chính: da thường, da khô, da dầu, da hỗn hợp và da nhạy cảm. Mỗi loại cần cách chăm sóc và công thức sản phẩm khác nhau.
-          </Text>
-          <Text style={styles.bodyParagraph}>
-            Để xác định loại da, hãy rửa mặt bằng sữa rửa mặt dịu nhẹ và chờ 30 phút mà không thoa bất kỳ sản phẩm nào. Quan sát cảm giác và vẻ ngoài của da trong thời gian này: bóng nhờn toàn mặt (da dầu), căng rát (da khô), hoặc chỉ nhờn vùng chữ T (da hỗn hợp).
-          </Text>
+              {/* Section 1: Hiểu về loại da của bạn */}
+              <Text style={styles.sectionHeading}>Hiểu về loại da của bạn</Text>
+              <Text style={styles.bodyParagraph}>
+                Bước đầu tiên để xây dựng chu trình hoàn hảo là hiểu loại da của mình. Có 5 nhóm chính: da thường, da khô, da dầu, da hỗn hợp và da nhạy cảm. Mỗi loại cần cách chăm sóc và công thức sản phẩm khác nhau.
+              </Text>
+              <Text style={styles.bodyParagraph}>
+                Để xác định loại da, hãy rửa mặt bằng sữa rửa mặt dịu nhẹ và chờ 30 phút mà không thoa bất kỳ sản phẩm nào. Quan sát cảm giác và vẻ ngoài của da trong thời gian này: bóng nhờn toàn mặt (da dầu), căng rát (da khô), hoặc chỉ nhờn vùng chữ T (da hỗn hợp).
+              </Text>
 
-          {/* Active Ingredients Spotlight */}
-          <View style={styles.spotlightContainer}>
-            <Text style={styles.spotlightHeading}>Hoạt chất vàng được chuyên gia khuyên dùng</Text>
-            <View style={styles.ingredientsGrid}>
-              {activeIngredients.map((ing, idx) => (
-                <View key={idx} style={styles.ingredientCard}>
-                  <Ionicons name={ing.icon as any} size={20} color={colors.primary} />
-                  <Text style={styles.ingName}>{ing.name}</Text>
-                  <Text style={styles.ingDesc}>{ing.note}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Section 2: 5 bước thiết yếu (Figma 63:4) */}
-          <Text style={styles.sectionHeading}>5 bước thiết yếu hằng ngày</Text>
-          <View style={styles.stepsList}>
-            {routineStepsGuide.map(step => (
-              <View key={step.num} style={styles.stepItemCard}>
-                <View style={styles.stepNumCircle}>
-                  <Text style={styles.stepNum}>{step.num}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.stepCardTitle}>{step.title}</Text>
-                  <Text style={styles.stepCardDesc}>{step.desc}</Text>
+              {/* Active Ingredients Spotlight */}
+              <View style={styles.spotlightContainer}>
+                <Text style={styles.spotlightHeading}>Hoạt chất vàng được chuyên gia khuyên dùng</Text>
+                <View style={styles.ingredientsGrid}>
+                  {activeIngredients.map((ing, idx) => (
+                    <View key={idx} style={styles.ingredientCard}>
+                      <Ionicons name={ing.icon as any} size={20} color={colors.primary} />
+                      <Text style={styles.ingName}>{ing.name}</Text>
+                      <Text style={styles.ingDesc}>{ing.note}</Text>
+                    </View>
+                  ))}
                 </View>
               </View>
-            ))}
-          </View>
 
-          {/* Clinical Evidence Box */}
-          <View style={styles.clinicalBox}>
-            <View style={styles.clinicalHeader}>
-              <Ionicons name="medical-outline" size={20} color="#0D9488" />
-              <Text style={styles.clinicalTitle}>Chứng cứ lâm sàng</Text>
-            </View>
-            <Text style={styles.clinicalBody}>
-              Nghiên cứu lâm sàng trên 1.200 người tham gia cho thấy việc duy trì đều đặn 5 bước dưỡng da cơ bản giúp cải thiện 42% độ ẩm biểu bì và giảm 35% nguy cơ bùng phát mụn viêm sau 4 tuần.
-            </Text>
-          </View>
+              {/* Section 2: 5 bước thiết yếu (Figma 63:4) */}
+              <Text style={styles.sectionHeading}>5 bước thiết yếu hằng ngày</Text>
+              <View style={styles.stepsList}>
+                {routineStepsGuide.map(step => (
+                  <View key={step.num} style={styles.stepItemCard}>
+                    <View style={styles.stepNumCircle}>
+                      <Text style={styles.stepNum}>{step.num}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.stepCardTitle}>{step.title}</Text>
+                      <Text style={styles.stepCardDesc}>{step.desc}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
 
-          {/* Section 3: Những sai lầm thường gặp cần tránh (Figma 63:4) */}
-          <Text style={styles.sectionHeading}>Những sai lầm thường gặp cần tránh</Text>
-          <Text style={styles.bodyParagraph}>
-            Nhiều người mắc sai lầm khi dùng quá nhiều sản phẩm hoặc thay đổi chu trình quá thường xuyên. Da cần thời gian để thích nghi với sản phẩm mới, thường là 4-6 tuần trước khi thấy kết quả rõ rệt.
-          </Text>
-          <Text style={styles.bodyParagraph}>
-            Một sai lầm phổ biến khác là tẩy tế bào chết quá mức, có thể làm tổn thương hàng rào bảo vệ da và gây nhạy cảm, mẩn đỏ, nổi mụn. Chỉ nên tẩy tế bào chết 2-3 lần mỗi tuần. Hãy nhớ, kiên trì là chìa khóa.
-          </Text>
+              {/* Clinical Evidence Box */}
+              <View style={styles.clinicalBox}>
+                <View style={styles.clinicalHeader}>
+                  <Ionicons name="medical-outline" size={20} color="#0D9488" />
+                  <Text style={styles.clinicalTitle}>Chứng cứ lâm sàng</Text>
+                </View>
+                <Text style={styles.clinicalBody}>
+                  Nghiên cứu lâm sàng trên 1.200 người tham gia cho thấy việc duy trì đều đặn 5 bước dưỡng da cơ bản giúp cải thiện 42% độ ẩm biểu bì và giảm 35% nguy cơ bùng phát mụn viêm sau 4 tuần.
+                </Text>
+              </View>
+
+              {/* Section 3: Những sai lầm thường gặp cần tránh (Figma 63:4) */}
+              <Text style={styles.sectionHeading}>Những sai lầm thường gặp cần tránh</Text>
+              <Text style={styles.bodyParagraph}>
+                Nhiều người mắc sai lầm khi dùng quá nhiều sản phẩm hoặc thay đổi chu trình quá thường xuyên. Da cần thời gian để thích nghi với sản phẩm mới, thường là 4-6 tuần trước khi thấy kết quả rõ rệt.
+              </Text>
+              <Text style={styles.bodyParagraph}>
+                Một sai lầm phổ biến khác là tẩy tế bào chết quá mức, có thể làm tổn thương hàng rào bảo vệ da và gây nhạy cảm, mẩn đỏ, nổi mụn. Chỉ nên tẩy tế bào chết 2-3 lần mỗi tuần. Hãy nhớ, kiên trì là chìa khóa.
+              </Text>
+            </>
+          ) : (
+            selectedArticle.content
+              .split(/\n\n+/)
+              .map(block => block.trim())
+              .filter(Boolean)
+              .map((block, bIdx) => {
+                const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+                const firstLine = lines[0] || '';
+                const hasHeading = firstLine.endsWith(':') && lines.length > 1;
+                const bodyLines = hasHeading ? lines.slice(1) : lines;
+                const isNumberedList = bodyLines.every(l => /^\d+\.\s+/.test(l));
+
+                return (
+                  <View key={`sec_${bIdx}`}>
+                    {hasHeading && (
+                      <Text style={styles.sectionHeading}>
+                        {firstLine.replace(/:$/, '')}
+                      </Text>
+                    )}
+                    {isNumberedList ? (
+                      <View style={styles.stepsList}>
+                        {bodyLines.map((line, lIdx) => {
+                          const stripped = line.replace(/^\d+\.\s+/, '');
+                          const colonIdx = stripped.indexOf(':');
+                          const stepTitle =
+                            colonIdx > 0 ? stripped.slice(0, colonIdx).trim() : `Mục ${lIdx + 1}`;
+                          const stepDesc =
+                            colonIdx > 0 ? stripped.slice(colonIdx + 1).trim() : stripped;
+                          return (
+                            <View key={`st_${lIdx}`} style={styles.stepItemCard}>
+                              <View style={styles.stepNumCircle}>
+                                <Text style={styles.stepNum}>{lIdx + 1}</Text>
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.stepCardTitle}>{stepTitle}</Text>
+                                <Text style={styles.stepCardDesc}>{stepDesc}</Text>
+                              </View>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : (
+                      bodyLines.map((p, pIdx) => (
+                        <Text key={`p_${pIdx}`} style={styles.bodyParagraph}>
+                          {p}
+                        </Text>
+                      ))
+                    )}
+                  </View>
+                );
+              })
+          )}
 
           {/* Conclusion (Figma 63:4) */}
           <View style={styles.conclusionCard}>
@@ -210,18 +292,33 @@ export const ArticleDetailModal: React.FC = () => {
             </Text>
           </View>
 
-          {/* Related Articles */}
-          <Text style={styles.sectionHeading}>Bài viết liên quan</Text>
-          <View style={styles.relatedRow}>
-            <View style={styles.relatedCard}>
-              <Text style={styles.relatedTitle}>Top 5 serum cho làn da rạng rỡ</Text>
-              <Text style={styles.relatedTime}>Đọc 5 phút</Text>
-            </View>
-            <View style={styles.relatedCard}>
-              <Text style={styles.relatedTitle}>Mặt nạ phục hồi da tại nhà</Text>
-              <Text style={styles.relatedTime}>Đọc 6 phút</Text>
-            </View>
-          </View>
+          {/* Related Articles — Real Tappable Cards */}
+          {relatedArticles.length > 0 && (
+            <>
+              <Text style={styles.sectionHeading}>Bài viết liên quan</Text>
+              <View style={styles.relatedRow}>
+                {relatedArticles.map(rel => (
+                  <TouchableOpacity
+                    key={rel.id}
+                    style={styles.relatedCard}
+                    activeOpacity={0.78}
+                    onPress={() => handleOpenRelated(rel)}
+                  >
+                    <View style={styles.relatedCatBadge}>
+                      <Text style={styles.relatedCatText}>{rel.category}</Text>
+                    </View>
+                    <Text style={styles.relatedTitle} numberOfLines={3}>
+                      {rel.title}
+                    </Text>
+                    <View style={styles.relatedFooterRow}>
+                      <Text style={styles.relatedTime}>{rel.readTime}</Text>
+                      <Ionicons name="arrow-forward" size={13} color={colors.teal} />
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
         </ScrollView>
       </ScreenContainer>
     </Modal>
@@ -499,12 +596,34 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background.subtle,
     padding: spacing.md,
     borderRadius: borderRadius.lg,
+    borderWidth: 1,
+    borderColor: colors.border.light,
+    justifyContent: 'space-between',
+  },
+  relatedCatBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.primarySoft,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: borderRadius.full,
+    marginBottom: 6,
+  },
+  relatedCatText: {
+    fontSize: 10,
+    fontFamily: typography.fontFamily.bold,
+    color: colors.teal,
   },
   relatedTitle: {
     fontSize: typography.size.xs,
     fontFamily: typography.fontFamily.bold,
     color: colors.text.secondary,
-    marginBottom: 4,
+    lineHeight: 17,
+    marginBottom: 8,
+  },
+  relatedFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   relatedTime: {
     fontSize: 10,

@@ -23,7 +23,15 @@
     },
     "plugins": [
       "expo-font",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "PureSkin cần quyền micro để ghi âm câu hỏi cho Trợ lý Da liễu AI.",
+          "recordAudioAndroid": true
+        }
+      ],
+      "expo-asset"
     ]
   }
 }

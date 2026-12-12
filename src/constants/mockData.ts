@@ -561,7 +561,20 @@ Nhiều người mắc sai lầm khi dùng quá nhiều sản phẩm hoặc thay
     id: 'art_2',
     title: 'Top 5 serum phục hồi và làm sáng da hiệu quả nhất',
     summary: 'Khám phá các dòng serum Vitamin C và Niacinamide được chuyên gia da liễu khuyên dùng.',
-    content: `Serum là bước chứa nồng độ hoạt chất cao nhất trong chu trình. Nếu bạn đang tìm kiếm giải pháp mờ thâm mụn và dưỡng sáng da mà không kích ứng, Niacinamide 5% kết hợp Zinc 1% và Vitamin C dạng phái sinh SAP là hai lựa chọn an toàn hàng đầu.`,
+    content: `Serum là bước chứa nồng độ hoạt chất sinh học cao nhất trong chu trình dưỡng da, có kích thước phân tử nhỏ giúp thẩm thấu sâu xuống lớp biểu bì.
+
+Tiêu chí chọn serum làm sáng và phục hồi an toàn:
+Để mờ thâm mụn, đều màu da mà không gây châm chích hay kích ứng hàng rào ẩm, bác sĩ da liễu ưu tiên 3 nhóm hoạt chất nền tảng: Niacinamide (Vitamin B3 5%–10%), Vitamin C phái sinh ổn định (SAP/EAA hoặc L-AA pH chuẩn) và Panthenol B5 kết hợp rau má Centella.
+
+Top 5 dòng serum nổi bật theo từng nhu cầu da:
+1. The Ordinary Niacinamide 10% + Zinc 1%: Điều tiết bã nhờn, thu nhỏ lỗ chân lông và giảm thâm đỏ cho da dầu mụn.
+2. La Roche-Posay Hyalu B5 Serum: Phục hồi hàng rào da yếu, cấp nước đa tầng nhờ Hyaluronic Acid kép và Vitamin B5.
+3. Skin1004 Madagascar Centella Ampoule: 100% chiết xuất rau má làm dịu mẩn đỏ, phù hợp cả làn da rất nhạy cảm.
+4. Klairs Freshly Juiced Vitamin Drop (5% Vitamin C): Dịu nhẹ cho người mới bắt đầu làm sáng da và mờ thâm sau mụn.
+5. Paula's Choice C15 Super Booster: Công thức chống oxy hóa mạnh kết hợp Vitamin E & Ferulic Acid cho làn da xỉn màu, lão hóa sớm.
+
+Lưu ý khi kết hợp serum trong ngày:
+Nên dùng Vitamin C vào buổi sáng ngay trước kem chống nắng để nhân đôi hiệu quả chống tia UV, và dùng serum phục hồi B5/Centella vào buổi tối sau các bước treatment mạnh. Chỉ nên kết hợp tối đa 2 loại serum trong cùng một buổi để tránh bí da.`,
     category: 'Sản phẩm',
     author: 'Dr. Sarah Chen',
     readTime: 'Đọc 5 phút',
@@ -573,7 +586,21 @@ Nhiều người mắc sai lầm khi dùng quá nhiều sản phẩm hoặc thay
     id: 'art_3',
     title: 'Chu trình buổi tối 6 bước cho làn da rạng rỡ khi thức dậy',
     summary: 'Tối ưu hóa khả năng tự phục hồi của làn da trong giấc ngủ sinh học.',
-    content: `Ban đêm là thời điểm vàng để da tái tạo tế bào mới. Hãy thực hiện làm sạch kép bằng dầu tẩy trang và sữa rửa mặt dịu nhẹ, sau đó bổ sung dưỡng chất tái tạo như Retinol hoặc Peptides.`,
+    content: `Từ 22h đến 2h sáng là khung giờ vàng để tế bào da tăng tốc tái tạo collagen và sửa chữa tổn thương do tia UV, bụi mịn tích tụ suốt ban ngày.
+
+Vì sao chu trình buổi tối cần khác buổi sáng:
+Ban ngày ưu tiên bảo vệ (chống oxy hóa + kem chống nắng), trong khi ban đêm tập trung làm sạch sâu lớp kem chống nắng/bã nhờn và đưa hoạt chất đặc trị vào da mà không lo nhạy cảm ánh sáng.
+
+6 bước chuẩn y khoa vào buổi tối:
+1. Tẩy trang (Micellar Water hoặc dầu tẩy trang): Hòa tan hoàn toàn kem chống nắng, bụi mịn PM2.5 và dầu thừa.
+2. Sữa rửa mặt dịu nhẹ pH 5.5: Làm sạch sâu lỗ chân lông mà không lấy đi lớp màng lipid tự nhiên.
+3. Toner cân bằng không cồn: Cấp ẩm tức thì và đưa pH da về trạng thái lý tưởng trước khi thoa hoạt chất.
+4. Hoạt chất đặc trị (BHA 2% hoặc Retinol 0.3%–0.5%): Dùng cách ngày, không chồng hai hoạt chất mạnh trong cùng một đêm.
+5. Kem dưỡng phục hồi (B5 / Ceramide): Khóa ẩm và giảm thiểu nguy cơ bong tróc, khô căng khi ngủ phòng máy lạnh.
+6. Dưỡng môi & vùng mắt: Bảo vệ các vùng da mỏng dễ xuất hiện nếp nhăn sớm.
+
+Mẹo nhỏ để thấy kết quả rõ sau 4 tuần:
+Thoa dưỡng da xong ít nhất 20 phút trước khi nằm ngủ để sản phẩm thẩm thấu hết, thay vỏ gối 1–2 lần/tuần và duy trì ngủ đủ 7–8 tiếng mỗi đêm.`,
     category: 'Chu trình',
     author: 'James Wilson',
     readTime: 'Đọc 6 phút',
@@ -585,7 +612,19 @@ Nhiều người mắc sai lầm khi dùng quá nhiều sản phẩm hoặc thay
     id: 'art_4',
     title: 'Niacinamide và Hyaluronic Acid: Cặp đôi vàng cho hàng rào ẩm',
     summary: 'Bí quyết cấp ẩm sâu và củng cố màng lipid da chống chọi ô nhiễm.',
-    content: `Hai thành phần này kết hợp tuyệt vời với nhau: HA hút ẩm và giữ nước ở các tầng da, trong khi Niacinamide củng cố màng bảo vệ và kiểm soát tuyến bã nhờn.`,
+    content: `Nếu da bạn vừa bóng dầu vùng chữ T lại vừa khô căng bong tróc hai bên má, đó là dấu hiệu điển hình của làn da thiếu nước và suy yếu hàng rào bảo vệ.
+
+Cơ chế hiệp đồng của bộ đôi Niacinamide + Hyaluronic Acid:
+Hyaluronic Acid (HA) hoạt động như miếng bọt biển hút và giữ lượng nước gấp 1.000 lần trọng lượng của nó, giúp bề mặt da căng mọng ngay lập tức. Trong khi đó, Niacinamide (Vitamin B3) kích thích da tự tổng hợp Ceramide nội sinh, làm khít hàng rào lipid để lượng nước mà HA hút vào không bị bốc hơi ngược.
+
+Thứ tự thoa chuẩn để không bị vón cục:
+1. Làm ẩm bề mặt da sau bước rửa mặt hoặc xịt khoáng/toner.
+2. Thoa Hyaluronic Acid trước khi da còn hơi ẩm (không thoa HA lên da khô hoàn toàn trong phòng điều hòa).
+3. Chờ 30–60 giây rồi thoa tiếp Niacinamide nồng độ 4%–10%.
+4. Khóa lại bằng gel hoặc kem dưỡng ẩm dịu nhẹ phù hợp loại da.
+
+Ai nên ưu tiên bộ đôi này:
+Hầu hết mọi loại da đều dùng được sáng và tối — đặc biệt hiệu quả cho da dầu thiếu nước, da đang phục hồi sau mụn viêm, hoặc da mới làm quen với BHA/Retinol cần nền da khỏe vững.`,
     category: 'Thành phần',
     author: 'Dr. Sarah Chen',
     readTime: 'Đọc 4 phút',

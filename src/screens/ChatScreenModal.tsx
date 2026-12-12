@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useCallback, useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,15 @@ import {
   Platform,
   Modal,
   ActivityIndicator,
+  Animated,
+  Easing,
 } from 'react-native';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/layout/ScreenContainer';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +30,10 @@ import { typography } from '../theme/typography';
 import { spacing, borderRadius } from '../theme/spacing';
 import { useApp } from '../store/AppContext';
 import { ProductItem } from '../types';
+import { transcribeVoiceWithAI } from '../services/aiService';
 import { ChatHistoryModal } from './ChatHistoryModal';
+
+type VoiceStage = 'idle' | 'recording' | 'transcribing' | 'error';
 
 export const ChatScreenModal: React.FC = () => {
   const {
@@ -47,6 +58,17 @@ export const ChatScreenModal: React.FC = () => {
   const [addedIds, setAddedIds] = useState<string[]>([]);
   const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState<number>(0);
   const scrollViewRef = useRef<any>(null);
+
+  // Real Microphone Voice Recording State (expo-audio on iOS/Android/Web + OpenAI Transcription)
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [voiceStage, setVoiceStage] = useState<VoiceStage>('idle');
+  const [voiceSeconds, setVoiceSeconds] = useState<number>(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [lastTranscript, setLastTranscript] = useState<string | null>(null);
+  const [pulseAnim] = useState(() => new Animated.Value(1));
+  const recordStartedAtRef = useRef<number>(0);
+  const isRecordingRef = useRef<boolean>(false);
+  const autoStopTriggeredRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onShow = (e: any) => {
@@ -101,9 +123,201 @@ export const ChatScreenModal: React.FC = () => {
     sendChatMessage(promptText);
   };
 
-  const handleVoiceSimulate = (voiceText: string) => {
+  const discardActiveRecording = useCallback(async () => {
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
+    try {
+      await audioRecorder.stop();
+    } catch {
+      // Ignore cleanup errors
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    } catch {
+      // Ignore on web
+    }
+  }, [audioRecorder]);
+
+  const startVoiceRecording = useCallback(async () => {
+    setVoiceError(null);
+    setLastTranscript(null);
+    setVoiceSeconds(0);
+    autoStopTriggeredRef.current = false;
+
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setVoiceStage('error');
+        setVoiceError(
+          'Chưa được cấp quyền Micro. Vui lòng bật quyền Micro trong cài đặt thiết bị hoặc trình duyệt rồi thử lại.'
+        );
+        return;
+      }
+
+      if (Platform.OS !== 'web') {
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        });
+      }
+
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      recordStartedAtRef.current = Date.now();
+      isRecordingRef.current = true;
+      setVoiceStage('recording');
+    } catch (err: any) {
+      isRecordingRef.current = false;
+      setVoiceStage('error');
+      setVoiceError(
+        err?.message ||
+          'Không thể khởi động micro trên thiết bị này. Hãy kiểm tra quyền ghi âm và thử lại.'
+      );
+    }
+  }, [audioRecorder]);
+
+  const stopAndTranscribeVoice = useCallback(async () => {
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
+
+    const elapsedMs = Date.now() - recordStartedAtRef.current;
+    setVoiceStage('transcribing');
+    setVoiceError(null);
+
+    try {
+      await audioRecorder.stop();
+      const recordedUri = audioRecorder.uri;
+
+      if (Platform.OS !== 'web') {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        }).catch(() => {});
+      }
+
+      if (elapsedMs < 550) {
+        setVoiceStage('error');
+        setVoiceError('Đoạn ghi âm hơi ngắn. Hãy nhấn micro, nói câu hỏi rõ ràng rồi nhấn Dừng & gửi.');
+        return;
+      }
+
+      if (!recordedUri) {
+        setVoiceStage('error');
+        setVoiceError('Không thu được tệp âm thanh từ micro. Vui lòng thử ghi âm lại.');
+        return;
+      }
+
+      let transcript = '';
+      if (Platform.OS === 'web' || recordedUri.startsWith('blob:')) {
+        const blobRes = await fetch(recordedUri);
+        const audioBlob = await blobRes.blob();
+        if (audioBlob.size < 400) {
+          setVoiceStage('error');
+          setVoiceError('Chưa thu được tín hiệu âm thanh từ micro. Vui lòng kiểm tra mic và thử lại.');
+          return;
+        }
+        transcript = await transcribeVoiceWithAI({
+          blob: audioBlob,
+          mimeType: audioBlob.type || 'audio/webm',
+        });
+      } else {
+        transcript = await transcribeVoiceWithAI({
+          uri: recordedUri,
+          mimeType: 'audio/m4a',
+        });
+      }
+
+      setLastTranscript(transcript);
+      setVoiceStage('idle');
+      setIsVoiceActive(false);
+      void sendChatMessage(transcript);
+    } catch (err: any) {
+      setVoiceStage('error');
+      setVoiceError(
+        err?.message ||
+          'Không thể nhận diện giọng nói lúc này. Vui lòng thử nói lại hoặc chọn câu hỏi gợi ý bên dưới.'
+      );
+    }
+  }, [audioRecorder, sendChatMessage, setIsVoiceActive]);
+
+  // Animated pulse ring while recording
+  useEffect(() => {
+    if (voiceStage !== 'recording') {
+      pulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.24,
+          duration: 700,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 700,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [voiceStage, pulseAnim]);
+
+  // Live recording timer (auto-stops safely at 60s)
+  useEffect(() => {
+    if (voiceStage !== 'recording') return;
+    const interval = setInterval(() => {
+      setVoiceSeconds(prev => {
+        const next = prev + 1;
+        if (next >= 60 && !autoStopTriggeredRef.current) {
+          autoStopTriggeredRef.current = true;
+          void stopAndTranscribeVoice();
+        }
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [voiceStage, stopAndTranscribeVoice]);
+
+  // Release microphone cleanly if screen unmounts while recording
+  useEffect(() => {
+    return () => {
+      void discardActiveRecording();
+    };
+  }, [discardActiveRecording]);
+
+  const handleOpenVoiceModal = () => {
+    if (isAiTyping) return;
+    Keyboard.dismiss();
+    setIsVoiceActive(true);
+    void startVoiceRecording();
+  };
+
+  const handleCloseVoiceModal = () => {
+    void discardActiveRecording();
+    setVoiceStage('idle');
+    setVoiceError(null);
+    setVoiceSeconds(0);
     setIsVoiceActive(false);
-    sendChatMessage(voiceText);
+  };
+
+  const handleVoiceSampleTap = (voiceText: string) => {
+    void discardActiveRecording();
+    setVoiceStage('idle');
+    setVoiceError(null);
+    setIsVoiceActive(false);
+    void sendChatMessage(voiceText);
+  };
+
+  const formatVoiceTimer = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${mins}:${rem < 10 ? `0${rem}` : rem}`;
   };
 
   const handleAddRecommendedToShelf = (prod: ProductItem) => {
@@ -472,7 +686,8 @@ export const ChatScreenModal: React.FC = () => {
 
             <TouchableOpacity
               style={styles.micButton}
-              onPress={() => setIsVoiceActive(true)}
+              onPress={handleOpenVoiceModal}
+              disabled={isAiTyping}
             >
               <Ionicons name="mic-outline" size={20} color={colors.primaryDark} />
             </TouchableOpacity>
@@ -491,34 +706,139 @@ export const ChatScreenModal: React.FC = () => {
         </View>
       </KeyboardAvoidingView>
 
-      {/* Voice Overlay Modal */}
-      <Modal visible={isVoiceActive} transparent animationType="fade">
+      {/* Real Microphone Voice Overlay Modal */}
+      <Modal
+        visible={isVoiceActive}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseVoiceModal}
+      >
         <View style={styles.voiceModalBackdrop}>
           <View style={styles.voiceSheet}>
             <View style={styles.voiceHeader}>
-              <Text style={styles.voiceTitle}>Trợ lý AI đang lắng nghe</Text>
-              <TouchableOpacity onPress={() => setIsVoiceActive(false)}>
+              <View style={styles.voiceHeaderLeft}>
+                {voiceStage === 'recording' && <View style={styles.recordingDot} />}
+                <Text style={styles.voiceTitle}>
+                  {voiceStage === 'recording'
+                    ? 'Đang ghi âm giọng nói...'
+                    : voiceStage === 'transcribing'
+                    ? 'AI đang nhận diện lời nói...'
+                    : voiceStage === 'error'
+                    ? 'Chưa thu được giọng nói'
+                    : 'Nói câu hỏi cho Trợ lý AI'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={handleCloseVoiceModal}
+                disabled={voiceStage === 'transcribing'}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
                 <Ionicons name="close" size={24} color={colors.text.secondary} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.voiceWaveContainer}>
-              <View style={[styles.pulseCircle, styles.pulse1]} />
-              <View style={[styles.pulseCircle, styles.pulse2]} />
-              <View style={styles.micIconCircle}>
-                <Ionicons name="mic" size={32} color="#FFFFFF" />
+            {/* Interactive Microphone Button with Live Pulse */}
+            <TouchableOpacity
+              style={styles.voiceWaveContainer}
+              activeOpacity={0.85}
+              disabled={voiceStage === 'transcribing'}
+              onPress={() => {
+                if (voiceStage === 'recording') {
+                  void stopAndTranscribeVoice();
+                } else {
+                  void startVoiceRecording();
+                }
+              }}
+            >
+              <Animated.View
+                style={[
+                  styles.pulseCircle,
+                  styles.pulse1,
+                  voiceStage === 'recording' && {
+                    backgroundColor: '#EF4444',
+                    transform: [{ scale: pulseAnim }],
+                  },
+                ]}
+              />
+              <Animated.View
+                style={[
+                  styles.pulseCircle,
+                  styles.pulse2,
+                  voiceStage === 'recording' && {
+                    backgroundColor: '#EF4444',
+                    transform: [{ scale: pulseAnim }],
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.micIconCircle,
+                  voiceStage === 'recording' && styles.micIconCircleRecording,
+                  voiceStage === 'transcribing' && styles.micIconCircleBusy,
+                ]}
+              >
+                {voiceStage === 'transcribing' ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : voiceStage === 'recording' ? (
+                  <Ionicons name="stop" size={28} color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="mic" size={32} color="#FFFFFF" />
+                )}
               </View>
-            </View>
+            </TouchableOpacity>
 
-            <Text style={styles.voicePromptText}>
-              Hãy chạm vào câu hỏi mẫu hoặc nói câu hỏi về làn da của bạn...
-            </Text>
+            {/* Live Recording Timer & Controls */}
+            {voiceStage === 'recording' && (
+              <View style={styles.voiceLiveRow}>
+                <View style={styles.voiceTimerPill}>
+                  <View style={styles.recordingDotSmall} />
+                  <Text style={styles.voiceTimerText}>{formatVoiceTimer(voiceSeconds)}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.voiceStopSendBtn}
+                  onPress={() => void stopAndTranscribeVoice()}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="send" size={14} color="#FFFFFF" />
+                  <Text style={styles.voiceStopSendText}>Dừng &amp; gửi câu hỏi</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {voiceError ? (
+              <View style={styles.voiceErrorBox}>
+                <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
+                <Text style={styles.voiceErrorText}>{voiceError}</Text>
+              </View>
+            ) : (
+              <Text style={styles.voicePromptText}>
+                {voiceStage === 'recording'
+                  ? 'Hãy nói câu hỏi về làn da của bạn, sau đó chạm nút Dừng & gửi ở trên...'
+                  : voiceStage === 'transcribing'
+                  ? 'OpenAI đang chuyển giọng nói tiếng Việt thành văn bản...'
+                  : lastTranscript
+                  ? `Đã nhận: "${lastTranscript}"`
+                  : 'Chạm vào nút micro để bắt đầu ghi âm hoặc chọn câu hỏi mẫu bên dưới:'}
+              </Text>
+            )}
+
+            {voiceStage === 'error' && (
+              <TouchableOpacity
+                style={styles.voiceRetryBtn}
+                onPress={() => void startVoiceRecording()}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="mic-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.voiceRetryBtnText}>Thử ghi âm lại</Text>
+              </TouchableOpacity>
+            )}
 
             <View style={styles.voiceQuickPrompts}>
               <TouchableOpacity
                 style={styles.voiceChip}
+                disabled={voiceStage === 'transcribing'}
                 onPress={() =>
-                  handleVoiceSimulate('Tôi cần tên các sản phẩm thực tế để tôi có thể mua')
+                  handleVoiceSampleTap('Tôi cần tên các sản phẩm thực tế để tôi có thể mua')
                 }
               >
                 <Text style={styles.voiceChipText}>
@@ -528,8 +848,9 @@ export const ChatScreenModal: React.FC = () => {
 
               <TouchableOpacity
                 style={styles.voiceChip}
+                disabled={voiceStage === 'transcribing'}
                 onPress={() =>
-                  handleVoiceSimulate('Cách xử lý mụn ẩn và lỗ chân lông to hiệu quả?')
+                  handleVoiceSampleTap('Cách xử lý mụn ẩn và lỗ chân lông to hiệu quả?')
                 }
               >
                 <Text style={styles.voiceChipText}>
@@ -539,8 +860,9 @@ export const ChatScreenModal: React.FC = () => {
 
               <TouchableOpacity
                 style={styles.voiceChip}
+                disabled={voiceStage === 'transcribing'}
                 onPress={() =>
-                  handleVoiceSimulate('Lịch kết hợp BHA và Retinol trong tuần không bị bong tróc?')
+                  handleVoiceSampleTap('Lịch kết hợp BHA và Retinol trong tuần không bị bong tróc?')
                 }
               >
                 <Text style={styles.voiceChipText}>
@@ -970,7 +1292,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
+  },
+  voiceHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  recordingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
+  },
+  recordingDotSmall: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
   },
   voiceTitle: {
     fontSize: typography.size.lg,
@@ -982,7 +1322,7 @@ const styles = StyleSheet.create({
     height: 120,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: spacing.xl,
+    marginVertical: spacing.md,
   },
   pulseCircle: {
     position: 'absolute',
@@ -1008,12 +1348,90 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     elevation: 4,
   },
+  micIconCircleRecording: {
+    backgroundColor: '#EF4444',
+  },
+  micIconCircleBusy: {
+    backgroundColor: colors.teal,
+  },
+  voiceLiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: spacing.md,
+  },
+  voiceTimerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: borderRadius.full,
+  },
+  voiceTimerText: {
+    fontSize: 13,
+    fontFamily: typography.fontFamily.bold,
+    color: '#DC2626',
+  },
+  voiceStopSendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.teal,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: borderRadius.full,
+  },
+  voiceStopSendText: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.bold,
+    color: '#FFFFFF',
+  },
+  voiceErrorBox: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: spacing.md,
+  },
+  voiceErrorText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#B91C1C',
+    lineHeight: 17,
+  },
+  voiceRetryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: borderRadius.full,
+    marginBottom: spacing.md,
+  },
+  voiceRetryBtnText: {
+    fontSize: 12.5,
+    fontFamily: typography.fontFamily.bold,
+    color: '#FFFFFF',
+  },
   voicePromptText: {
     fontSize: typography.size.sm,
     fontFamily: typography.fontFamily.regular,
     color: colors.text.muted,
     textAlign: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
+    lineHeight: 20,
   },
   voiceQuickPrompts: {
     width: '100%',

@@ -218,6 +218,25 @@ export interface ShelfAiAnalysisResult {
   safeOrderNight: string[];
 }
 
+export interface GeneratedBuilderRoutineResult {
+  aiTip: string;
+  estimatedMonthlyCost: string;
+  morningSteps: RoutineStep[];
+  nightSteps: RoutineStep[];
+}
+
+export interface RoutineBuilderReviewResult {
+  compatibilityScore: number;
+  estimatedMinutesPerDay: number;
+  headline: string;
+  verdictSummary: string;
+  morningSummary: string;
+  nightSummary: string;
+  estimatedMonthlyCost: string;
+  warnings: string[];
+  recommendations: string[];
+}
+
 export interface UserProfile {
   name: string;
   email: string;
