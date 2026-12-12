@@ -31,6 +31,12 @@
           "recordAudioAndroid": true
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "PureSkin cần quyền Camera gốc để chụp ảnh khuôn mặt không làm mịn và phân tích tình trạng da."
+        }
+      ],
       "expo-asset"
     ]
   }

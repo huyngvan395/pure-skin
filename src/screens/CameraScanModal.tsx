@@ -13,6 +13,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,10 +31,10 @@ const SCREEN_WIDTH =
   Platform.OS === 'web'
     ? Math.min(Dimensions.get('window').width, 412)
     : Dimensions.get('window').width;
-const MAX_CAPTURE_EDGE = 1440; // Sweet spot 1280-1536px to preserve pores/blemish detail without timeout
-const JPEG_QUALITY = 0.92;
+const MAX_CAPTURE_EDGE = 1600; // High resolution to keep pores, acne, blackheads and fine skin texture razor-sharp
+const JPEG_QUALITY = 0.96; // Near-lossless JPEG so micro-texture is never softened
 const THUMBNAIL_MAX_EDGE = 480; // Compact cross-platform data URI (~25-40KB) persisted to Supabase & AsyncStorage
-const THUMBNAIL_JPEG_QUALITY = 0.78;
+const THUMBNAIL_JPEG_QUALITY = 0.82;
 
 type CameraFacing = 'front' | 'back';
 type ScanStage = 'capture' | 'preview' | 'analyzing' | 'error';
@@ -107,6 +108,14 @@ export const CameraScanModal: React.FC = () => {
   const [errorState, setErrorState] = useState<ScanErrorState | null>(null);
   const [isProcessingPhoto, setIsProcessingPhoto] = useState<boolean>(false);
 
+  // Native Raw Hardware Camera (expo-camera — bypasses Xiaomi/OPPO/Samsung OEM beauty filters)
+  const [camPermission, requestCamPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView | null>(null);
+  const hasAutoRequestedCamRef = useRef<boolean>(false);
+  const [isNativeCameraReady, setIsNativeCameraReady] = useState<boolean>(false);
+  const [nativeCameraError, setNativeCameraError] = useState<string | null>(null);
+  const [torchEnabled, setTorchEnabled] = useState<boolean>(false);
+
   // Web Live Camera Refs & State
   const videoRef = useRef<any>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -114,6 +123,16 @@ export const CameraScanModal: React.FC = () => {
   const [webCameraError, setWebCameraError] = useState<string | null>(null);
 
   const [scanLineAnim] = useState(() => new Animated.Value(0));
+
+  // Automatically ask for raw camera permission once on native mount
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (!camPermission || camPermission.granted || hasAutoRequestedCamRef.current) return;
+    if (camPermission.canAskAgain) {
+      hasAutoRequestedCamRef.current = true;
+      void requestCamPermission();
+    }
+  }, [camPermission, requestCamPermission]);
 
   // Animated laser beam during analyzing stage
   useEffect(() => {
@@ -207,7 +226,16 @@ export const CameraScanModal: React.FC = () => {
   }, [cameraFacing, stage, stopWebCamera]);
 
   const handleToggleCameraFacing = () => {
+    setTorchEnabled(false);
+    setIsNativeCameraReady(false);
     setCameraFacing(prev => (prev === 'front' ? 'back' : 'front'));
+  };
+
+  const handleSelectFacing = (nextFacing: CameraFacing) => {
+    if (nextFacing === cameraFacing) return;
+    setTorchEnabled(false);
+    setIsNativeCameraReady(false);
+    setCameraFacing(nextFacing);
   };
 
   /**
@@ -347,6 +375,7 @@ export const CameraScanModal: React.FC = () => {
   const handleRetakePhoto = () => {
     setErrorState(null);
     setCapturedPhoto(null);
+    setIsNativeCameraReady(false);
     setStage('capture');
     setStatusMessage('Căn khuôn mặt vào khung oval nơi đủ sáng tự nhiên');
   };
@@ -419,15 +448,16 @@ export const CameraScanModal: React.FC = () => {
     }
   };
 
-  const handleLaunchNativeCamera = async () => {
+  const handleCapturePhoto = async () => {
     if (Platform.OS === 'web') {
       handleCaptureFromWebCamera();
       return;
     }
 
-    try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) {
+    // Request camera permission if not granted yet
+    if (!camPermission?.granted) {
+      const grantedRes = await requestCamPermission();
+      if (!grantedRes.granted) {
         setErrorState({
           title: 'Cần cấp quyền truy cập Camera',
           message:
@@ -438,40 +468,58 @@ export const CameraScanModal: React.FC = () => {
         setStage('error');
         return;
       }
+      return;
+    }
 
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false, // Preserve original sharpness — avoid Android/iOS square crop compression
-        quality: 0.95,
+    if (!cameraRef.current || !isNativeCameraReady) {
+      setStatusMessage('Camera gốc đang khởi động, vui lòng đợi 1 giây rồi chụp...');
+      return;
+    }
+
+    setIsProcessingPhoto(true);
+    try {
+      // Capture directly from raw CameraX/AVFoundation hardware sensor (NO OEM beauty/smoothing!)
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 1,
         base64: true,
         exif: false,
-        cameraType:
-          cameraFacing === 'back'
-            ? ImagePicker.CameraType.back
-            : ImagePicker.CameraType.front,
+        skipProcessing: false,
+        shutterSound: true,
       });
 
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setIsProcessingPhoto(true);
-        try {
-          const prepared = await prepareSharpFacePhoto(
-            result.assets[0],
-            cameraFacing === 'back' ? 'Camera sau' : 'Camera trước'
-          );
-          enterPreviewWithPhoto(prepared);
-        } finally {
-          setIsProcessingPhoto(false);
-        }
+      if (!photo?.uri) {
+        throw new Error('Không thu được khung hình từ cảm biến camera. Vui lòng thử chụp lại.');
       }
+
+      const rawAsset: ImagePicker.ImagePickerAsset = {
+        uri: photo.uri,
+        width: photo.width || 0,
+        height: photo.height || 0,
+        base64: photo.base64,
+        mimeType: 'image/jpeg',
+        assetId: null,
+        fileName: 'raw_face_scan.jpg',
+        fileSize: undefined,
+        duration: null,
+        type: 'image',
+      };
+
+      const prepared = await prepareSharpFacePhoto(
+        rawAsset,
+        cameraFacing === 'back' ? 'Camera sau · Ảnh gốc' : 'Camera trước · Ảnh gốc'
+      );
+      setTorchEnabled(false);
+      enterPreviewWithPhoto(prepared);
     } catch (err: any) {
-      setIsProcessingPhoto(false);
       setErrorState({
-        title: 'Không mở được Camera',
-        message: err?.message || 'Vui lòng thử lại hoặc tải ảnh khuôn mặt từ thư viện.',
+        title: 'Không chụp được ảnh từ Camera gốc',
+        message: err?.message || 'Vui lòng giữ chắc tay thử chụp lại hoặc chọn ảnh từ thư viện.',
         retryable: false,
         isFaceRejection: false,
       });
       setStage('error');
+    } finally {
+      setIsProcessingPhoto(false);
     }
   };
 
@@ -656,13 +704,12 @@ export const CameraScanModal: React.FC = () => {
           contentContainerStyle={styles.stageScrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Lighting & Anti-Beautify Tip Banner */}
+          {/* Lighting & Raw Anti-Beautify Tip Banner */}
           {stage === 'capture' && (
             <View style={styles.guidanceBanner}>
-              <Ionicons name="sunny-outline" size={16} color="#55DBBA" />
+              <Ionicons name="scan-outline" size={16} color="#55DBBA" />
               <Text style={styles.guidanceText}>
-                Chụp nơi đủ sáng, tránh ngược sáng. Nên dùng{' '}
-                <Text style={styles.guidanceHighlight}>Camera sau</Text> để tắt làm mịn tự động và giữ rõ lỗ chân lông.
+                <Text style={styles.guidanceHighlight}>Chế độ Camera gốc (Không làm mịn):</Text> Chụp trực tiếp cảm biến thật để thấy rõ mụn, lỗ chân lông và sắc tố. Đứng nơi đủ sáng tự nhiên.
               </Text>
             </View>
           )}
@@ -675,7 +722,7 @@ export const CameraScanModal: React.FC = () => {
                   styles.cameraOptionPill,
                   cameraFacing === 'front' && styles.cameraOptionPillActive,
                 ]}
-                onPress={() => setCameraFacing('front')}
+                onPress={() => handleSelectFacing('front')}
                 activeOpacity={0.8}
               >
                 <Ionicons
@@ -698,7 +745,7 @@ export const CameraScanModal: React.FC = () => {
                   styles.cameraOptionPill,
                   cameraFacing === 'back' && styles.cameraOptionPillActive,
                 ]}
-                onPress={() => setCameraFacing('back')}
+                onPress={() => handleSelectFacing('back')}
                 activeOpacity={0.8}
               >
                 <Ionicons
@@ -712,7 +759,7 @@ export const CameraScanModal: React.FC = () => {
                     cameraFacing === 'back' && styles.cameraOptionTextActive,
                   ]}
                 >
-                  Camera sau (Khuyên dùng)
+                  Camera sau (Nét cao)
                 </Text>
               </TouchableOpacity>
             </View>
@@ -746,6 +793,27 @@ export const CameraScanModal: React.FC = () => {
                     transform: cameraFacing === 'front' ? 'scaleX(-1)' : 'none',
                   },
                 })
+              ) : Platform.OS !== 'web' && camPermission?.granted && !nativeCameraError ? (
+                <CameraView
+                  ref={cameraRef}
+                  style={StyleSheet.absoluteFill}
+                  facing={cameraFacing}
+                  mode="picture"
+                  autofocus="off"
+                  enableTorch={torchEnabled && cameraFacing === 'back'}
+                  mirror={false}
+                  animateShutter={true}
+                  onCameraReady={() => {
+                    setIsNativeCameraReady(true);
+                    setNativeCameraError(null);
+                  }}
+                  onMountError={ev => {
+                    setIsNativeCameraReady(false);
+                    setNativeCameraError(
+                      ev?.message || 'Không thể khởi chạy cảm biến Camera trên thiết bị này.'
+                    );
+                  }}
+                />
               ) : (
                 <View style={styles.mobileCameraPlaceholder}>
                   <View style={styles.cameraIconCircle}>
@@ -758,15 +826,41 @@ export const CameraScanModal: React.FC = () => {
                   <Text style={styles.placeholderTitle}>
                     {Platform.OS === 'web'
                       ? webCameraError || 'Đang khởi động camera...'
-                      : cameraFacing === 'back'
-                      ? 'Sẵn sàng chụp bằng Camera sau'
-                      : 'Sẵn sàng chụp bằng Camera trước'}
+                      : nativeCameraError
+                      ? 'Không khởi động được Camera'
+                      : !camPermission
+                      ? 'Đang kiểm tra quyền Camera...'
+                      : 'Cần quyền Camera gốc để quét da'}
                   </Text>
                   <Text style={styles.placeholderSub}>
                     {Platform.OS === 'web'
                       ? 'Cấp quyền camera hoặc tải ảnh khuôn mặt rõ nét từ máy tính để phân tích.'
-                      : 'Ảnh được giữ độ phân giải gốc (không nén vuông, không làm mịn) để AI đọc chính xác mụn, lỗ chân lông và sắc tố.'}
+                      : nativeCameraError ||
+                        'PureSkin dùng trực tiếp cảm biến Camera gốc (không qua app làm đẹp) để chụp rõ mụn, lỗ chân lông và kết cấu da thật.'}
                   </Text>
+                </View>
+              )}
+
+              {/* Raw Camera Badge + Back Torch Toggle on Live Capture */}
+              {stage === 'capture' && !capturedPhoto && (
+                <View style={styles.rawOverlayTopRow}>
+                  <View style={styles.rawBadgePill}>
+                    <View style={styles.rawBadgeDot} />
+                    <Text style={styles.rawBadgeText}>CAM GỐC · KHÔNG LÀM MỊN</Text>
+                  </View>
+                  {Platform.OS !== 'web' && cameraFacing === 'back' && camPermission?.granted && (
+                    <TouchableOpacity
+                      style={[styles.torchBtn, torchEnabled && styles.torchBtnActive]}
+                      onPress={() => setTorchEnabled(prev => !prev)}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons
+                        name={torchEnabled ? 'flashlight' : 'flashlight-outline'}
+                        size={16}
+                        color={torchEnabled ? '#0F172A' : '#FFFFFF'}
+                      />
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
 
@@ -861,17 +955,21 @@ export const CameraScanModal: React.FC = () => {
             <>
               <TouchableOpacity
                 style={styles.primaryCaptureBtn}
-                onPress={handleLaunchNativeCamera}
+                onPress={handleCapturePhoto}
                 disabled={isProcessingPhoto}
                 activeOpacity={0.85}
               >
                 <Ionicons name="camera" size={22} color="#0F172A" />
                 <Text style={styles.primaryCaptureBtnText}>
-                  {Platform.OS === 'web' && isWebCameraActive
+                  {Platform.OS === 'web'
+                    ? isWebCameraActive
+                      ? 'Chụp ảnh khuôn mặt ngay'
+                      : 'Chọn ảnh khuôn mặt từ máy'
+                    : !camPermission?.granted
+                    ? 'Cấp quyền mở Camera gốc'
+                    : isNativeCameraReady
                     ? 'Chụp ảnh khuôn mặt ngay'
-                    : cameraFacing === 'back'
-                    ? 'Mở Camera sau chụp ảnh'
-                    : 'Mở Camera trước chụp ảnh'}
+                    : 'Đang khởi động Camera gốc...'}
                 </Text>
               </TouchableOpacity>
 
@@ -1218,6 +1316,53 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
     fontSize: 11,
     fontWeight: '600',
+  },
+  rawOverlayTopRow: {
+    position: 'absolute',
+    top: 16,
+    left: 42,
+    right: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 5,
+  },
+  rawBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(10,16,25,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(85,219,186,0.45)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: borderRadius.full,
+  },
+  rawBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#55DBBA',
+  },
+  rawBadgeText: {
+    color: '#E6FDF8',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  torchBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(10,16,25,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  torchBtnActive: {
+    backgroundColor: '#FDE047',
+    borderColor: '#FACC15',
   },
   processingOverlay: {
     position: 'absolute',
