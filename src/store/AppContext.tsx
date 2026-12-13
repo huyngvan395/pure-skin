@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   UserProfile,
   RoutinePlan,
@@ -190,6 +191,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isSupabaseReady, setIsSupabaseReady] = useState<boolean>(isSupabaseConfigured());
   const [isGeminiReady, setIsGeminiReady] = useState<boolean>(isGeminiConfigured());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [activeUid, setActiveUid] = useState<string | null>(null);
+  const userRef = useRef<UserProfile>(user);
+  const isSilentSyncingRef = useRef<boolean>(false);
+  const lastSilentSyncAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const hasCompletedRealScan = scanHistory.length > 0;
   const latestScan = scanHistory[0] || LATEST_SCAN;
@@ -235,6 +244,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     fallbackEmail: string
   ) => {
     databaseService.setActiveUserId(uid);
+    setActiveUid(uid);
 
     const local = await databaseService.loadUserLocalState(uid);
     const remote = await databaseService.pullFromSupabase(uid);
@@ -363,12 +373,209 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, []);
 
+  const syncRemoteStateSilently = useCallback(
+    async (explicitUid?: string, force?: boolean) => {
+      const uid = explicitUid || activeUid;
+      if (!uid || !isSupabaseConfigured()) return;
+
+      const now = Date.now();
+      if (isSilentSyncingRef.current) return;
+      if (!force && now - lastSilentSyncAtRef.current < 1500) return;
+
+      isSilentSyncingRef.current = true;
+      lastSilentSyncAtRef.current = now;
+      try {
+        const [remote] = await Promise.all([
+          databaseService.pullFromSupabase(uid),
+          syncLiveCatalogFromSupabase(),
+        ]);
+        if (!remote) return;
+
+        if (remote.profile) {
+          const prev = userRef.current;
+          const nextProfile: UserProfile = {
+            ...prev,
+            ...remote.profile,
+            name: remote.profile?.name || prev.name,
+            email: remote.profile?.email || prev.email,
+            avatar: remote.profile?.avatar
+              ? resolveImageSource(remote.profile.avatar, prev.avatar || DEFAULT_NEW_USER.avatar)
+              : prev.avatar,
+          };
+          const unchanged =
+            prev.name === nextProfile.name &&
+            prev.email === nextProfile.email &&
+            prev.skinType === nextProfile.skinType &&
+            prev.goals === nextProfile.goals &&
+            prev.location === nextProfile.location &&
+            prev.sensitivity === nextProfile.sensitivity &&
+            prev.joinedDate === nextProfile.joinedDate &&
+            JSON.stringify(prev.concerns || []) === JSON.stringify(nextProfile.concerns || []) &&
+            JSON.stringify(prev.lifestyle || []) === JSON.stringify(nextProfile.lifestyle || []) &&
+            prev.avatar === nextProfile.avatar;
+          if (!unchanged) {
+            userRef.current = nextProfile;
+            setUser(nextProfile);
+            void databaseService.cacheUserProfileLocally(uid, nextProfile);
+          }
+        }
+
+        if (remote.scans && remote.scans.length > 0) {
+          const mappedScans = remote.scans.map(s => ({
+            ...s,
+            imageUri: resolveImageSource(s.imageUri, DEFAULT_SCAN_IMAGE),
+          }));
+          setScanHistory(mappedScans);
+        }
+
+        if (remote.routines && remote.routines.length > 0) {
+          setRoutines(remote.routines);
+        }
+
+        if (remote.journals) {
+          setJournalEntries(remote.journals);
+        }
+
+        if (remote.shelf && remote.shelf.length > 0) {
+          setShelfProducts(remote.shelf);
+        }
+
+        const remoteComp = (remote as any)?.complianceLogs as RoutineComplianceLog[] | undefined;
+        if (remoteComp && remoteComp.length > 0) {
+          setComplianceLogs(remoteComp);
+        }
+      } catch {
+        // Silent background sync must never interrupt UI
+      } finally {
+        isSilentSyncingRef.current = false;
+      }
+    },
+    [activeUid, syncLiveCatalogFromSupabase]
+  );
+
+  // Live Auto-Sync: Supabase Realtime + App Foreground / Web Focus + Active Polling Fallback
+  useEffect(() => {
+    if (!isAuthenticated || !activeUid || !isSupabaseReady) return;
+    const supabase = getSupabase();
+    if (!supabase) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSync = (force = false) => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void syncRemoteStateSilently(activeUid, force);
+      }, 350);
+    };
+
+    // 1. Supabase Realtime (instant updates when Realtime Replication is enabled)
+    const channel = supabase
+      .channel(`pureskin-mobile-sync-${activeUid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${activeUid}` },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'skin_scans', filter: `user_id=eq.${activeUid}` },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'routines', filter: `user_id=eq.${activeUid}` },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'routine_steps' },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'routine_compliance_logs',
+          filter: `user_id=eq.${activeUid}`,
+        },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'journal_entries', filter: `user_id=eq.${activeUid}` },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shelf_products', filter: `user_id=eq.${activeUid}` },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'admin_quiz_options' },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'admin_catalog_products' },
+        () => scheduleSync(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'admin_system_settings' },
+        () => scheduleSync(true)
+      )
+      .subscribe();
+
+    // 2. Native App Foreground listener
+    const appStateSub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void syncRemoteStateSilently(activeUid, true);
+      }
+    });
+
+    // 3. Web Tab Visibility & Window Focus listeners
+    const onWebFocus = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void syncRemoteStateSilently(activeUid, true);
+      }
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      window.addEventListener('focus', onWebFocus);
+      document.addEventListener('visibilitychange', onWebFocus);
+    }
+
+    // 4. Lightweight active-foreground fallback (10s) so edits in Supabase Dashboard appear even without Realtime publication
+    const pollId = setInterval(() => {
+      if (Platform.OS === 'web') {
+        if (typeof document !== 'undefined' && document.hidden) return;
+      } else if (AppState.currentState !== 'active') {
+        return;
+      }
+      void syncRemoteStateSilently(activeUid, false);
+    }, 10000);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollId);
+      appStateSub.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+        window.removeEventListener('focus', onWebFocus);
+        document.removeEventListener('visibilitychange', onWebFocus);
+      }
+      void supabase.removeChannel(channel);
+    };
+  }, [isAuthenticated, activeUid, isSupabaseReady, syncRemoteStateSilently]);
+
   const refreshConnectionStatus = useCallback(async () => {
     await loadStoredCredentials();
     setIsSupabaseReady(isSupabaseConfigured());
     setIsGeminiReady(isGeminiConfigured());
     await syncLiveCatalogFromSupabase();
-  }, [syncLiveCatalogFromSupabase]);
+    if (activeUid) {
+      await syncRemoteStateSilently(activeUid, true);
+    }
+  }, [activeUid, syncLiveCatalogFromSupabase, syncRemoteStateSilently]);
 
   useEffect(() => {
     let active = true;
@@ -605,6 +812,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
     await databaseService.clearActiveSession();
+    setActiveUid(null);
     setIsAuthenticated(false);
     setUser(DEFAULT_NEW_USER);
     setScanHistory([]);

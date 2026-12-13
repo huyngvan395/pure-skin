@@ -7,7 +7,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { loadStoredCredentials } from '../services/supabase';
+import {
+  getSupabase,
+  isSupabaseConfigured,
+  loadStoredCredentials,
+} from '../services/supabase';
 import { ToastContainer } from './components/AdminUI';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -43,10 +47,50 @@ export const AdminApp: React.FC = () => {
     }[]
   >([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [syncVersion, setSyncVersion] = useState(0);
 
   const exporterRef = useRef<(() => void) | null>(null);
   const settingsActionsRef = useRef<{ reset: () => void; save: () => void } | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const lastSyncAtRef = useRef(0);
+  const syncDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionSyncingRef = useRef(false);
+
+  const triggerSilentSync = useCallback((force = false) => {
+    const now = Date.now();
+    if (!force && now - lastSyncAtRef.current < 9000) return;
+    lastSyncAtRef.current = now;
+    setSyncVersion(v => v + 1);
+
+    if (sessionSyncingRef.current) return;
+    sessionSyncingRef.current = true;
+    getAdminSession()
+      .then(freshUser => {
+        if (!freshUser) {
+          setSessionUser(null);
+          return;
+        }
+        setSessionUser(prev => {
+          if (
+            prev &&
+            prev.id === freshUser.id &&
+            prev.name === freshUser.name &&
+            prev.email === freshUser.email &&
+            prev.role === freshUser.role &&
+            prev.initials === freshUser.initials
+          ) {
+            return prev;
+          }
+          return freshUser;
+        });
+      })
+      .catch(() => {
+        // Ignore transient background refresh failures
+      })
+      .finally(() => {
+        sessionSyncingRef.current = false;
+      });
+  }, []);
 
   const registerSettingsActions = useCallback(
     (actions: { reset: () => void; save: () => void }) => {
@@ -140,7 +184,113 @@ export const AdminApp: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [sessionUser, activeRoute]);
+  }, [sessionUser, activeRoute, syncVersion]);
+
+  // Live auto-sync from Supabase: Realtime (postgres_changes) + Window Focus / Visibility + Active-tab polling fallback
+  const sessionUserId = sessionUser?.id ?? null;
+  useEffect(() => {
+    if (!sessionUserId) return;
+
+    const scheduleRealtimeSync = () => {
+      if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+      syncDebounceRef.current = setTimeout(() => {
+        triggerSilentSync(true);
+      }, 300);
+    };
+
+    let channel: any = null;
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = getSupabase();
+        if (supabase) {
+          channel = supabase
+            .channel('pureskin-admin-live-sync')
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'profiles' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'skin_scans' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'journal_entries' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'admin_users' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'admin_quiz_options' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'admin_catalog_products' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'admin_system_settings' },
+              scheduleRealtimeSync
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'admin_audit_logs' },
+              scheduleRealtimeSync
+            )
+            .subscribe();
+        }
+      } catch (e) {
+        console.warn('[AdminApp] Realtime channel setup skipped:', e);
+      }
+    }
+
+    const handleWindowFocus = () => {
+      triggerSilentSync(true);
+    };
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        triggerSilentSync(true);
+      }
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      window.addEventListener('focus', handleWindowFocus);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    const pollInterval = setInterval(() => {
+      if (Platform.OS === 'web' && typeof document !== 'undefined' && document.hidden) return;
+      triggerSilentSync(false);
+    }, 12000);
+
+    return () => {
+      if (syncDebounceRef.current) {
+        clearTimeout(syncDebounceRef.current);
+        syncDebounceRef.current = null;
+      }
+      clearInterval(pollInterval);
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
+        window.removeEventListener('focus', handleWindowFocus);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (channel && isSupabaseConfigured()) {
+        try {
+          const supabase = getSupabase();
+          if (supabase) {
+            void supabase.removeChannel(channel);
+          }
+        } catch {}
+      }
+    };
+  }, [sessionUserId, triggerSilentSync]);
 
   const handleSignOut = async () => {
     await signOutAdmin();
@@ -214,6 +364,7 @@ export const AdminApp: React.FC = () => {
             <OverviewScreen
               sessionUser={sessionUser}
               globalSearch={globalSearch}
+              syncVersion={syncVersion}
               onNavigate={setActiveRoute}
               onRegisterExporter={registerExporter}
               onToast={pushToast}
@@ -224,6 +375,7 @@ export const AdminApp: React.FC = () => {
             <UsersScreen
               sessionUser={sessionUser}
               globalSearch={globalSearch}
+              syncVersion={syncVersion}
               onRegisterExporter={registerExporter}
               onToast={pushToast}
             />
@@ -233,6 +385,7 @@ export const AdminApp: React.FC = () => {
             <AiMonitoringScreen
               sessionUser={sessionUser}
               globalSearch={globalSearch}
+              syncVersion={syncVersion}
               onRegisterExporter={registerExporter}
               onToast={pushToast}
             />
@@ -242,6 +395,7 @@ export const AdminApp: React.FC = () => {
             <ContentCatalogScreen
               sessionUser={sessionUser}
               globalSearch={globalSearch}
+              syncVersion={syncVersion}
               onRegisterExporter={registerExporter}
               onToast={pushToast}
             />
@@ -250,6 +404,7 @@ export const AdminApp: React.FC = () => {
           {activeRoute === 'settings' ? (
             <SystemSettingsScreen
               sessionUser={sessionUser}
+              syncVersion={syncVersion}
               onRegisterExporter={registerExporter}
               onRegisterSettingsActions={registerSettingsActions}
               onSavingChange={setSettingsSaving}

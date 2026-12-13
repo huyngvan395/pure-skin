@@ -33,6 +33,7 @@ const webPointer: ViewStyle = Platform.OS === 'web' ? ({ cursor: 'pointer' } as 
 export interface OverviewScreenProps {
   sessionUser: AdminSessionUser;
   globalSearch: string;
+  syncVersion?: number;
   onNavigate: (route: AdminRoute) => void;
   onRegisterExporter: (fn: () => void) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -41,6 +42,7 @@ export interface OverviewScreenProps {
 export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   sessionUser,
   globalSearch,
+  syncVersion = 0,
   onNavigate,
   onRegisterExporter,
   onToast,
@@ -71,6 +73,20 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (syncVersion <= 0) return;
+    let cancelled = false;
+    fetchOverviewStats().then(res => {
+      if (cancelled) return;
+      setData(res.data);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncVersion]);
 
   useEffect(() => {
     onRegisterExporter(() => {

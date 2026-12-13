@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -108,6 +108,7 @@ function getQuizBadgeStyle(title: string, idx: number): { bg: string; fg: string
 export interface ContentCatalogScreenProps {
   sessionUser: AdminSessionUser;
   globalSearch: string;
+  syncVersion?: number;
   onRegisterExporter: (fn: () => void) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -115,6 +116,7 @@ export interface ContentCatalogScreenProps {
 export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
   sessionUser,
   globalSearch,
+  syncVersion = 0,
   onRegisterExporter,
   onToast,
 }) => {
@@ -154,6 +156,11 @@ export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
   const [pIngredients, setPIngredients] = useState('');
   const [pSuitable, setPSuitable] = useState('Mọi loại da');
   const [savingProd, setSavingProd] = useState(false);
+  const modalOpenRef = useRef(false);
+
+  useEffect(() => {
+    modalOpenRef.current = quizModalOpen || prodModalOpen;
+  }, [quizModalOpen, prodModalOpen]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -180,6 +187,22 @@ export const ContentCatalogScreen: React.FC<ContentCatalogScreenProps> = ({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (syncVersion <= 0 || modalOpenRef.current) return;
+    let cancelled = false;
+    fetchContentCatalog().then(res => {
+      if (cancelled || modalOpenRef.current) return;
+      setQuizOptions(res.quizOptions);
+      setProducts(res.products);
+      setMigrationRequired(res.migrationRequired);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncVersion]);
 
   const q = globalSearch.trim().toLowerCase();
 

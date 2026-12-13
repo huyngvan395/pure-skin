@@ -18,7 +18,8 @@ const getInitialWebMode = (): WebEntryMode => {
   const params = new URLSearchParams(window.location.search);
   const modeParam = (params.get('mode') || '').toLowerCase();
   const hash = (window.location.hash || '').toLowerCase();
-  if (modeParam === 'admin' || hash === '#admin') {
+  const pathname = (window.location.pathname || '').toLowerCase();
+  if (modeParam === 'admin' || hash === '#admin' || pathname === '/admin' || pathname.startsWith('/admin/')) {
     return 'admin';
   }
   return 'app';

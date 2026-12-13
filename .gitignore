@@ -45,3 +45,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Vercel
+.vercel
+*.apk
+.env*

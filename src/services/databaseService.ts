@@ -375,6 +375,16 @@ export const databaseService = {
     }
   },
 
+  // 2a. Cache User Profile locally ONLY (used during Realtime/background pull so we never write back to Supabase)
+  async cacheUserProfileLocally(uid: string, user: UserProfile) {
+    try {
+      if (!uid) return;
+      await AsyncStorage.setItem(getScopedKey(uid, 'user'), JSON.stringify(user));
+    } catch {
+      // Non-fatal local cache error
+    }
+  },
+
   // 2. Save User Profile (Local + Supabase)
   async saveUserProfile(user: UserProfile) {
     try {

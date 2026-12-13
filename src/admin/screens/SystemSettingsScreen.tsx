@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import {
   IconCheckCircle,
@@ -51,6 +51,7 @@ const FALLBACK_CHOICES = [
 
 export interface SystemSettingsScreenProps {
   sessionUser: AdminSessionUser;
+  syncVersion?: number;
   onRegisterExporter: (fn: () => void) => void;
   onRegisterSettingsActions?: (actions: { reset: () => void; save: () => void }) => void;
   onSavingChange?: (saving: boolean) => void;
@@ -59,6 +60,7 @@ export interface SystemSettingsScreenProps {
 
 export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
   sessionUser,
+  syncVersion = 0,
   onRegisterExporter,
   onRegisterSettingsActions,
   onSavingChange,
@@ -86,10 +88,26 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
   const [newScope, setNewScope] = useState('Toàn quyền vận hành hệ thống');
   const [creatingAdmin, setCreatingAdmin] = useState(false);
 
+  const isDirtyRef = useRef(false);
+  const createModalOpenRef = useRef(false);
+
+  useEffect(() => {
+    createModalOpenRef.current = createModalOpen;
+  }, [createModalOpen]);
+
+  const updateSettingsDraft = useCallback(
+    (patch: Partial<AdminSystemSettings>) => {
+      isDirtyRef.current = true;
+      setSettings(prev => (prev ? { ...prev, ...patch } : prev));
+    },
+    []
+  );
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     const res = await fetchSystemSettingsBundle();
+    isDirtyRef.current = false;
     setSettings(res.settings);
     setAdmins(res.admins);
     setAuditLogs(res.auditLogs);
@@ -103,6 +121,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
     let cancelled = false;
     fetchSystemSettingsBundle().then(res => {
       if (cancelled) return;
+      isDirtyRef.current = false;
       setSettings(res.settings);
       setAdmins(res.admins);
       setAuditLogs(res.auditLogs);
@@ -115,6 +134,26 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (syncVersion <= 0 || createModalOpenRef.current) return;
+    let cancelled = false;
+    fetchSystemSettingsBundle().then(res => {
+      if (cancelled || createModalOpenRef.current) return;
+      if (!isDirtyRef.current) {
+        setSettings(res.settings);
+      }
+      setAdmins(res.admins);
+      setAuditLogs(res.auditLogs);
+      setServices(res.services);
+      setMigrationRequired(res.migrationRequired);
+      setError(res.error);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncVersion]);
 
   useEffect(() => {
     onRegisterExporter(() => {
@@ -141,6 +180,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
   }, [settings, sessionUser.name, onSavingChange, onToast, loadAll]);
 
   const handleResetDefaults = useCallback(() => {
+    isDirtyRef.current = true;
     setSettings(prev =>
       prev
         ? {
@@ -426,7 +466,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                           <Pressable
                             key={model}
                             onPress={() => {
-                              setSettings({ ...settings, aiModel: model });
+                              updateSettingsDraft({ aiModel: model });
                               setOpenSelect(null);
                             }}
                             style={[styles.selectItem, active && styles.selectItemActive, webPointer]}
@@ -465,7 +505,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                           <Pressable
                             key={mode}
                             onPress={() => {
-                              setSettings({ ...settings, fallbackMode: mode });
+                              updateSettingsDraft({ fallbackMode: mode });
                               setOpenSelect(null);
                             }}
                             style={[styles.selectItem, active && styles.selectItemActive, webPointer]}
@@ -496,8 +536,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   <View style={styles.stepper}>
                     <Pressable
                       onPress={() =>
-                        setSettings({
-                          ...settings,
+                        updateSettingsDraft({
                           dailyScanLimit: Math.max(1, settings.dailyScanLimit - 1),
                         })
                       }
@@ -517,8 +556,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     </View>
                     <Pressable
                       onPress={() =>
-                        setSettings({
-                          ...settings,
+                        updateSettingsDraft({
                           dailyScanLimit: Math.min(50, settings.dailyScanLimit + 1),
                         })
                       }
@@ -534,8 +572,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   <View style={styles.stepper}>
                     <Pressable
                       onPress={() =>
-                        setSettings({
-                          ...settings,
+                        updateSettingsDraft({
                           apiTimeoutSec: Math.max(5, settings.apiTimeoutSec - 5),
                         })
                       }
@@ -548,8 +585,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     </Text>
                     <Pressable
                       onPress={() =>
-                        setSettings({
-                          ...settings,
+                        updateSettingsDraft({
                           apiTimeoutSec: Math.min(60, settings.apiTimeoutSec + 5),
                         })
                       }
@@ -574,7 +610,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   </View>
                   <AdminToggle
                     value={settings.autoGenerateRoutine}
-                    onChange={val => setSettings({ ...settings, autoGenerateRoutine: val })}
+                    onChange={val => updateSettingsDraft({ autoGenerateRoutine: val })}
                   />
                 </View>
 
@@ -589,7 +625,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   </View>
                   <AdminToggle
                     value={settings.sensitiveFilterEnabled}
-                    onChange={val => setSettings({ ...settings, sensitiveFilterEnabled: val })}
+                    onChange={val => updateSettingsDraft({ sensitiveFilterEnabled: val })}
                   />
                 </View>
 
@@ -604,7 +640,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                   </View>
                   <AdminToggle
                     value={settings.autoErrorLogging}
-                    onChange={val => setSettings({ ...settings, autoErrorLogging: val })}
+                    onChange={val => updateSettingsDraft({ autoErrorLogging: val })}
                   />
                 </View>
               </View>
@@ -637,8 +673,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     <View style={styles.miniStepper}>
                       <Pressable
                         onPress={() =>
-                          setSettings({
-                            ...settings,
+                          updateSettingsDraft({
                             minImageConfidence: Math.max(50, settings.minImageConfidence - 5),
                           })
                         }
@@ -648,8 +683,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                       </Pressable>
                       <Pressable
                         onPress={() =>
-                          setSettings({
-                            ...settings,
+                          updateSettingsDraft({
                             minImageConfidence: Math.min(99, settings.minImageConfidence + 5),
                           })
                         }
@@ -673,8 +707,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                     <View style={styles.miniStepper}>
                       <Pressable
                         onPress={() =>
-                          setSettings({
-                            ...settings,
+                          updateSettingsDraft({
                             errorRateThreshold: Math.max(
                               0.5,
                               Number((settings.errorRateThreshold - 0.5).toFixed(1))
@@ -687,8 +720,7 @@ export const SystemSettingsScreen: React.FC<SystemSettingsScreenProps> = ({
                       </Pressable>
                       <Pressable
                         onPress={() =>
-                          setSettings({
-                            ...settings,
+                          updateSettingsDraft({
                             errorRateThreshold: Math.min(
                               10,
                               Number((settings.errorRateThreshold + 0.5).toFixed(1))

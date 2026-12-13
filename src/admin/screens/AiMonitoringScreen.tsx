@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { AiLatencyChart } from '../components/AdminCharts';
 import {
@@ -49,6 +49,7 @@ const LOG_TABS: ('Tất cả' | AiLogStatus)[] = [
 export interface AiMonitoringScreenProps {
   sessionUser: AdminSessionUser;
   globalSearch: string;
+  syncVersion?: number;
   onRegisterExporter: (fn: () => void) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -56,6 +57,7 @@ export interface AiMonitoringScreenProps {
 export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
   sessionUser,
   globalSearch,
+  syncVersion = 0,
   onRegisterExporter,
   onToast,
 }) => {
@@ -64,7 +66,12 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
   const [data, setData] = useState<AiMonitoringPayload | null>(null);
   const [activeTab, setActiveTab] = useState<'Tất cả' | AiLogStatus>('Tất cả');
   const [inspectScan, setInspectScan] = useState<AdminSkinScanRecord | null>(null);
+  const inspectScanRef = useRef<AdminSkinScanRecord | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    inspectScanRef.current = inspectScan;
+  }, [inspectScan]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -87,6 +94,25 @@ export const AiMonitoringScreen: React.FC<AiMonitoringScreenProps> = ({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (syncVersion <= 0) return;
+    let cancelled = false;
+    fetchAiMonitoring().then(res => {
+      if (cancelled) return;
+      setData(res.data);
+      setError(res.error);
+      setLoading(false);
+      const openScan = inspectScanRef.current;
+      if (openScan) {
+        const fresh = res.data.scans.find(s => s.id === openScan.id);
+        if (fresh) setInspectScan(fresh);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncVersion]);
 
   const tabCounts = useMemo(() => {
     const scans = data?.scans || [];

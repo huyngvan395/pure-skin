@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import {
   IconChevronDown,
@@ -62,6 +62,7 @@ const PAGE_SIZE = 8;
 export interface UsersScreenProps {
   sessionUser: AdminSessionUser;
   globalSearch: string;
+  syncVersion?: number;
   onRegisterExporter: (fn: () => void) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -69,6 +70,7 @@ export interface UsersScreenProps {
 export const UsersScreen: React.FC<UsersScreenProps> = ({
   sessionUser,
   globalSearch,
+  syncVersion = 0,
   onRegisterExporter,
   onToast,
 }) => {
@@ -85,12 +87,17 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
 
   // Detail Drawer state
   const [selectedUser, setSelectedUser] = useState<AdminUserRecord | null>(null);
+  const selectedUserRef = useRef<AdminUserRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<AdminUserDetailPayload | null>(null);
   const [drawerTab, setDrawerTab] = useState<'profile' | 'scans' | 'journals'>('profile');
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [notifyText, setNotifyText] = useState('');
   const [notifySending, setNotifySending] = useState(false);
+
+  useEffect(() => {
+    selectedUserRef.current = selectedUser;
+  }, [selectedUser]);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -115,6 +122,31 @@ export const UsersScreen: React.FC<UsersScreenProps> = ({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (syncVersion <= 0) return;
+    let cancelled = false;
+    fetchUsers().then(async res => {
+      if (cancelled) return;
+      setUsers(res.users);
+      setError(res.error);
+      setLoading(false);
+      const openUser = selectedUserRef.current;
+      if (openUser) {
+        const fresh = res.users.find(u => u.id === openUser.id);
+        if (fresh) {
+          setSelectedUser(fresh);
+          const detailRes = await fetchUserDetail(fresh);
+          if (!cancelled && selectedUserRef.current?.id === fresh.id) {
+            setDetailData(detailRes.detail);
+          }
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [syncVersion]);
 
   const combinedSearch = (localSearch || globalSearch).trim().toLowerCase();
 

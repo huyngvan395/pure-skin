@@ -1,0 +1,17 @@
+# Local environment files (managed via Vercel Environment Variables)
+.env
+.env.*
+
+# Reports, slides & docs (not part of web bundle)
+*.docx
+*.pptx
+*.apk
+AUDIT_FIGMA_VS_APP.md
+supabase/
+
+# Local build & cache artifacts
+.expo/
+dist/
+web-build/
+.git/
+
